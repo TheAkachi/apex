@@ -1,29 +1,142 @@
-/* Paleta oficial Apex: Primary Black + Branding Orange (#E85002) + Neutral Grays */
+/* Sistema de tokens Apex com suporte a Paletas Neon Equilibradas, Calorimetria e Glassmorphism */
+
+:root,
+[data-palette='white'] {
+  --accent: #f9f9fb;
+  --accent-bright: #ffffff;
+  --accent-deep: #a1a1aa;
+  --on-accent: #060609;
+  --accent-soft: rgb(249 249 251 / 14%);
+  --accent-glow: rgb(249 249 251 / 29%);
+  --border-strong: rgb(249 249 251 / 46%);
+  --heat-1: #2b2b33;
+  --heat-2: #585866;
+  --heat-3: #9e9ead;
+  --heat-4: #f9f9fb;
+}
+
+[data-palette='orange'] {
+  --accent: #e85002;
+  --accent-bright: #ff6b1a;
+  --accent-deep: #c10801;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(232 80 2 / 15%);
+  --accent-glow: rgb(232 80 2 / 31%);
+  --border-strong: rgb(232 80 2 / 48%);
+  --heat-1: #4d1b06;
+  --heat-2: #8a2c05;
+  --heat-3: #c43e03;
+  --heat-4: #ff6b1a;
+}
+
+[data-palette='violet'] {
+  --accent: #a78bfa;
+  --accent-bright: #c4b5fd;
+  --accent-deep: #7c3aed;
+  --on-accent: #0d081c;
+  --accent-soft: rgb(167 139 250 / 15%);
+  --accent-glow: rgb(167 139 250 / 32%);
+  --border-strong: rgb(167 139 250 / 48%);
+  --heat-1: #2a1d4e;
+  --heat-2: #4c328a;
+  --heat-3: #7c52cc;
+  --heat-4: #b79cfd;
+}
+
+[data-palette='blue'] {
+  --accent: #60a5fa;
+  --accent-bright: #93c5fd;
+  --accent-deep: #2563eb;
+  --on-accent: #071324;
+  --accent-soft: rgb(96 165 250 / 15%);
+  --accent-glow: rgb(96 165 250 / 32%);
+  --border-strong: rgb(96 165 250 / 48%);
+  --heat-1: #142a4c;
+  --heat-2: #1f4882;
+  --heat-3: #3472c6;
+  --heat-4: #76b4ff;
+}
+
+[data-palette='teal'] {
+  --accent: #2dd4bf;
+  --accent-bright: #5eead4;
+  --accent-deep: #0d9488;
+  --on-accent: #051b18;
+  --accent-soft: rgb(45 212 191 / 15%);
+  --accent-glow: rgb(45 212 191 / 32%);
+  --border-strong: rgb(45 212 191 / 48%);
+  --heat-1: #0e3330;
+  --heat-2: #145e56;
+  --heat-3: #1b998b;
+  --heat-4: #45e3ce;
+}
+
+[data-palette='lime'] {
+  --accent: #a3e635;
+  --accent-bright: #bef264;
+  --accent-deep: #65a30d;
+  --on-accent: #0e1a04;
+  --accent-soft: rgb(163 230 53 / 15%);
+  --accent-glow: rgb(163 230 53 / 30%);
+  --border-strong: rgb(163 230 53 / 48%);
+  --heat-1: #24360d;
+  --heat-2: #426413;
+  --heat-3: #6da31c;
+  --heat-4: #b1f046;
+}
+
+[data-palette='rose'] {
+  --accent: #fb7185;
+  --accent-bright: #fda4af;
+  --accent-deep: #e11d48;
+  --on-accent: #1f060b;
+  --accent-soft: rgb(251 113 133 / 15%);
+  --accent-glow: rgb(251 113 133 / 32%);
+  --border-strong: rgb(251 113 133 / 48%);
+  --heat-1: #451521;
+  --heat-2: #7d2237;
+  --heat-3: #c23856;
+  --heat-4: #fc8396;
+}
+
+[data-palette='amber'] {
+  --accent: #f2c879;
+  --accent-bright: #fde68a;
+  --accent-deep: #d97706;
+  --on-accent: #1c1304;
+  --accent-soft: rgb(242 200 121 / 15%);
+  --accent-glow: rgb(242 200 121 / 32%);
+  --border-strong: rgb(242 200 121 / 48%);
+  --heat-1: #3d2c10;
+  --heat-2: #73511a;
+  --heat-3: #b5832b;
+  --heat-4: #f7d288;
+}
 
 :root {
-  --background: #000000;
-  --surface: #111111;
-  --surface-subtle: rgb(16 16 16 / 90%);
-  --surface-elevated: #1a1a1a;
-  --text: #f9f9f9;
-  --muted: #a7a7a7;
-  --muted-soft: #646464;
-  --accent: #e85002;
-  --accent-bright: #f16001;
-  --accent-deep: #c10801;
+  --background: #050509;
+  --surface: rgb(16 16 24 / 78%);
+  --surface-subtle: rgb(12 12 19 / 68%);
+  --surface-elevated: rgb(22 22 32 / 88%);
+  --glass-bg: linear-gradient(180deg, rgb(18 19 29 / 64%), rgb(10 11 18 / 80%));
+  --glass-border: rgb(255 255 255 / 12%);
+  --text: #f9f9fb;
+  --muted: #b0b0be;
+  --muted-soft: #737384;
   --sand: #d9c3ab;
-  --on-accent: #f9f9f9;
-  --accent-soft: rgb(232 80 2 / 15%);
-  --accent-glow: rgb(232 80 2 / 28%);
-  --light: #333333;
-  --border: rgb(249 249 249 / 11%);
-  --border-strong: rgb(232 80 2 / 46%);
+  --light: #33333f;
+  --border: rgb(255 255 255 / 11%);
   --danger: #e5534b;
   --danger-soft: rgb(229 83 75 / 14%);
 
-  --radius-sm: 8px;
-  --radius-md: 14px;
-  --radius-lg: 20px;
+  /* Brilho neon intermediário (equilíbrio entre presença luminosa e suavidade) */
+  --neon-ring-shadow: drop-shadow(0 0 7px var(--accent-glow)) drop-shadow(0 0 17px var(--accent-glow));
+  --neon-btn-shadow: 0 8px 26px -4px var(--accent-glow), 0 0 0 3px var(--accent-soft);
+  --neon-dot-shadow: 0 0 7px var(--accent);
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
   --radius-pill: 999px;
 
   --transition-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -36,4 +149,10 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   color-scheme: dark;
+}
+
+[data-neon='false'] {
+  --neon-ring-shadow: none;
+  --neon-btn-shadow: none;
+  --neon-dot-shadow: none;
 }

@@ -1,3 +1,6 @@
+/**
+ * Mapa de cores e tons visuais por categoria de pendência/sessão.
+ */
 export interface CategoryTone {
   accent: string;
   bg: string;

@@ -1,4 +1,4 @@
-import type { TimerPhase } from '../types/models';
+import type { AccentPaletteId, TimerPhase } from '../types/models';
 import { formatClock, formatStopwatch } from '../utils/date';
 
 export type PipPhase = TimerPhase | 'marathon' | 'marathon-break';
@@ -9,12 +9,99 @@ export interface PipTimerState {
   totalSeconds: number;
   running: boolean;
   label: string;
+  palette?: AccentPaletteId;
 }
 
 export interface PipTimerCallbacks {
   onToggleRun: () => void;
   onSwitchPhase: () => void;
   onClose: () => void;
+}
+
+interface PaletteColors {
+  accent: string;
+  accentBright: string;
+  onAccent: string;
+  accentSoft: string;
+}
+
+export const PIP_PALETTES: Record<AccentPaletteId, PaletteColors> = {
+  white: {
+    accent: '#f9f9fb',
+    accentBright: '#ffffff',
+    onAccent: '#060609',
+    accentSoft: 'rgba(249, 249, 251, 0.14)',
+  },
+  orange: {
+    accent: '#e85002',
+    accentBright: '#ff6b1a',
+    onAccent: '#ffffff',
+    accentSoft: 'rgba(232, 80, 2, 0.18)',
+  },
+  violet: {
+    accent: '#a78bfa',
+    accentBright: '#c4b5fd',
+    onAccent: '#0d081c',
+    accentSoft: 'rgba(167, 139, 250, 0.18)',
+  },
+  blue: {
+    accent: '#60a5fa',
+    accentBright: '#93c5fd',
+    onAccent: '#071324',
+    accentSoft: 'rgba(96, 165, 250, 0.18)',
+  },
+  teal: {
+    accent: '#2dd4bf',
+    accentBright: '#5eead4',
+    onAccent: '#051b18',
+    accentSoft: 'rgba(45, 212, 191, 0.18)',
+  },
+  lime: {
+    accent: '#a3e635',
+    accentBright: '#bef264',
+    onAccent: '#0e1a04',
+    accentSoft: 'rgba(163, 230, 53, 0.18)',
+  },
+  rose: {
+    accent: '#fb7185',
+    accentBright: '#fda4af',
+    onAccent: '#1f060b',
+    accentSoft: 'rgba(251, 113, 133, 0.18)',
+  },
+  amber: {
+    accent: '#f2c879',
+    accentBright: '#fde68a',
+    onAccent: '#1c1304',
+    accentSoft: 'rgba(242, 200, 121, 0.18)',
+  },
+};
+
+function resolveLivePalette(palette?: AccentPaletteId): PaletteColors {
+  const activeAttr =
+    (typeof document !== 'undefined'
+      ? (document.documentElement.dataset.palette as AccentPaletteId | undefined)
+      : undefined) ||
+    palette ||
+    'white';
+
+  const base = PIP_PALETTES[activeAttr] ?? PIP_PALETTES.white;
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const computed = window.getComputedStyle(document.documentElement);
+    const liveAccent = computed.getPropertyValue('--accent').trim();
+    const liveBright = computed.getPropertyValue('--accent-bright').trim();
+    const liveOnAccent = computed.getPropertyValue('--on-accent').trim();
+    if (liveAccent) {
+      return {
+        accent: liveAccent,
+        accentBright: liveBright || base.accentBright,
+        onAccent: liveOnAccent || base.onAccent,
+        accentSoft: base.accentSoft,
+      };
+    }
+  }
+
+  return base;
 }
 
 interface DocumentPiP {
@@ -27,27 +114,22 @@ function getDocumentPiP(): DocumentPiP | null {
   return w.documentPictureInPicture ?? null;
 }
 
+const PIP_RING_R = 76;
+const PIP_RING_C = 2 * Math.PI * PIP_RING_R;
+
 /**
- * Módulo de Timer Flutuante (Picture-in-Picture).
- * Usa Document Picture-in-Picture (interativo, sempre no topo) quando suportado
- * pelo navegador (Chrome/Edge desktop), com fallback automático para Canvas + Video PiP.
+ * Controlador de Timer Flutuante Circular e Transparente (Desktop & Mobile).
  */
 class PipTimerController {
   private pipWindow: Window | null = null;
   private callbacks: PipTimerCallbacks | null = null;
 
-  // Fallback Canvas + Video PiP
-  private canvas: HTMLCanvasElement | null = null;
-  private video: HTMLVideoElement | null = null;
-  private fallbackOpen = false;
-
   isSupported(): boolean {
-    if (getDocumentPiP()) return true;
-    return typeof document !== 'undefined' && 'pictureInPictureEnabled' in document && document.pictureInPictureEnabled;
+    return true;
   }
 
   isOpen(): boolean {
-    return (this.pipWindow !== null && !this.pipWindow.closed) || this.fallbackOpen;
+    return this.pipWindow !== null && !this.pipWindow.closed;
   }
 
   async open(state: PipTimerState, callbacks: PipTimerCallbacks): Promise<boolean> {
@@ -61,26 +143,33 @@ class PipTimerController {
     const docPiP = getDocumentPiP();
     if (docPiP) {
       try {
-        const win = await docPiP.requestWindow({ width: 280, height: 176 });
+        const win = await docPiP.requestWindow({ width: 204, height: 204 });
         this.pipWindow = win;
         this.mountDocumentPiP(win, state);
         return true;
       } catch {
-        // Tenta fallback abaixo
+        // Segue usando o widget flutuante circular in-app (desktop & mobile)
       }
     }
 
-    return this.openCanvasFallback(state);
+    return true;
   }
 
   update(state: PipTimerState): void {
+    const paletteColors = resolveLivePalette(state.palette);
+
     if (this.pipWindow && !this.pipWindow.closed) {
       const doc = this.pipWindow.document;
+      const rootStyle = doc.documentElement.style;
+      rootStyle.setProperty('--pip-accent', paletteColors.accent);
+      rootStyle.setProperty('--pip-accent-bright', paletteColors.accentBright);
+      rootStyle.setProperty('--pip-on-accent', paletteColors.onAccent);
+      rootStyle.setProperty('--pip-accent-soft', paletteColors.accentSoft);
+
       const clockEl = doc.getElementById('pip-clock');
       const phaseEl = doc.getElementById('pip-phase');
-      const labelEl = doc.getElementById('pip-label');
       const toggleEl = doc.getElementById('pip-toggle');
-      const barEl = doc.getElementById('pip-bar');
+      const ringEl = doc.getElementById('pip-ring-progress');
 
       const isMarathon = state.phase === 'marathon' || state.phase === 'marathon-break';
       const isBreakLike = state.phase === 'break' || state.phase === 'marathon-break';
@@ -95,54 +184,31 @@ class PipTimerController {
           state.phase === 'marathon'
             ? 'MARATONA'
             : state.phase === 'marathon-break'
-              ? 'MARATONA · PAUSA'
+              ? 'PAUSA'
               : state.phase === 'study'
-                ? 'ATIVIDADE'
+                ? 'FOCO'
                 : 'DESCANSO';
         phaseEl.setAttribute('data-phase', isBreakLike ? 'break' : 'study');
       }
-      if (labelEl) {
-        labelEl.textContent =
-          state.label.trim() ||
-          (state.phase === 'marathon'
-            ? 'Em fluxo'
-            : state.phase === 'marathon-break'
-              ? 'Descansando'
-              : state.phase === 'study'
-                ? 'Atividade em andamento'
-                : 'Descanso');
-      }
       if (toggleEl) {
-        if (state.phase === 'marathon') {
-          toggleEl.textContent = state.running ? 'Descansar' : 'Iniciar';
-        } else if (state.phase === 'marathon-break') {
+        if (state.phase === 'marathon-break') {
           toggleEl.textContent = 'Retomar';
         } else {
           toggleEl.textContent = state.running ? 'Pausar' : 'Iniciar';
         }
       }
-      if (barEl) {
-        if (isMarathon) {
-          barEl.style.width = state.running ? '100%' : '0%';
-        } else {
-          const pct =
-            state.totalSeconds > 0
-              ? Math.max(
-                  0,
-                  Math.min(
-                    100,
-                    ((state.totalSeconds - state.remainingSeconds) / state.totalSeconds) * 100
-                  )
-                )
-              : 0;
-          barEl.style.width = `${pct}%`;
+      if (ringEl) {
+        let ratio = 1;
+        if (!isMarathon && state.totalSeconds > 0) {
+          const progress = Math.max(
+            0,
+            Math.min(1, (state.totalSeconds - state.remainingSeconds) / state.totalSeconds)
+          );
+          ratio = progress === 0 && !state.running ? 1 : 1 - progress;
         }
+        ringEl.style.strokeDashoffset = `${PIP_RING_C * (1 - ratio)}`;
+        ringEl.setAttribute('data-phase', isBreakLike ? 'break' : 'study');
       }
-      return;
-    }
-
-    if (this.fallbackOpen && this.canvas) {
-      this.drawCanvas(this.canvas, state);
     }
   }
 
@@ -151,119 +217,139 @@ class PipTimerController {
       this.pipWindow.close();
       this.pipWindow = null;
     }
-    if (this.fallbackOpen) {
-      this.fallbackOpen = false;
-      if (document.pictureInPictureElement) {
-        void document.exitPictureInPicture().catch(() => {});
-      }
-      this.cleanupFallback();
-    }
   }
 
   private mountDocumentPiP(win: Window, state: PipTimerState): void {
     const doc = win.document;
-    doc.title = 'Apex — Timer';
+    doc.title = 'Apex';
 
     const style = doc.createElement('style');
     style.textContent = `
+      :root {
+        --pip-accent: #f9f9fb;
+        --pip-accent-bright: #ffffff;
+        --pip-on-accent: #060609;
+        --pip-accent-soft: rgba(249, 249, 251, 0.14);
+      }
       * { box-sizing: border-box; margin: 0; padding: 0; }
       html, body {
         width: 100%; height: 100%;
-        background: #000000;
-        color: #f9f9f9;
+        background: #040408;
+        color: #f9f9fb;
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
         overflow: hidden;
         user-select: none;
+        display: grid;
+        place-items: center;
       }
-      .wrap {
-        height: 100%;
+      .orb {
+        position: relative;
+        width: 176px;
+        height: 176px;
+        border-radius: 50%;
         display: flex;
         flex-direction: column;
-        justify-content: space-between;
-        padding: 14px 16px 12px;
-        background: radial-gradient(circle at 20% 0%, rgba(232,80,2,0.18), transparent 62%), #000000;
-      }
-      .top {
-        display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 8px;
+        justify-content: center;
+        gap: 6px;
+        background: radial-gradient(circle at 50% 35%, var(--pip-accent-soft), rgba(10, 11, 18, 0.42) 72%);
+        backdrop-filter: blur(16px);
+        opacity: 0.76;
+        transition: opacity 200ms ease, transform 200ms ease;
+      }
+      body:hover .orb {
+        opacity: 1;
+      }
+      .ring-svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+        pointer-events: none;
+      }
+      .ring-track {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.12);
+        stroke-width: 5.5;
+      }
+      .ring-progress {
+        fill: none;
+        stroke: var(--pip-accent);
+        stroke-width: 6;
+        stroke-linecap: round;
+        filter: drop-shadow(0 0 6px var(--pip-accent-soft));
+        transition: stroke-dashoffset 250ms linear, stroke 200ms ease;
+      }
+      .ring-progress[data-phase="break"] {
+        stroke: #d9c3ab;
       }
       .phase {
-        font-size: 10px;
+        font-size: 9px;
         font-weight: 700;
-        letter-spacing: 0.14em;
-        padding: 3px 8px;
+        letter-spacing: 0.16em;
+        padding: 2px 8px;
         border-radius: 999px;
-        background: rgba(232, 80, 2, 0.18);
-        color: #f16001;
+        background: var(--pip-accent-soft);
+        color: var(--pip-accent-bright);
       }
       .phase[data-phase="break"] {
         background: rgba(217, 195, 171, 0.14);
         color: #d9c3ab;
       }
-      .label {
-        font-size: 11px;
-        color: #a7a7a7;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        max-width: 150px;
-      }
       .clock {
-        font-size: 46px;
-        font-weight: 600;
-        letter-spacing: -0.03em;
+        font-size: 34px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
         font-variant-numeric: tabular-nums;
         text-align: center;
-        line-height: 1.05;
-        color: #f9f9f9;
-      }
-      .track {
-        height: 3px;
-        border-radius: 999px;
-        background: rgba(249, 249, 249, 0.12);
-        overflow: hidden;
-      }
-      .bar {
-        height: 100%;
-        width: 0%;
-        background: #e85002;
-        transition: width 250ms linear;
+        line-height: 1;
+        color: #ffffff;
       }
       .actions {
         display: flex;
-        gap: 8px;
+        align-items: center;
+        gap: 5px;
+        margin-top: 2px;
       }
       button {
-        flex: 1;
-        height: 30px;
-        border-radius: 8px;
+        height: 24px;
+        padding: 0 10px;
+        border-radius: 999px;
         font: inherit;
-        font-size: 12px;
+        font-size: 10.5px;
         font-weight: 600;
         cursor: pointer;
-        border: 1px solid rgba(249, 249, 249, 0.14);
-        background: #141414;
-        color: #f9f9f9;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(18, 19, 28, 0.72);
+        color: #f9f9fb;
+        transition: filter 150ms ease;
       }
       button.primary {
-        background: #e85002;
-        color: #f9f9f9;
-        border-color: #e85002;
+        background: var(--pip-accent);
+        color: var(--pip-on-accent);
+        border-color: var(--pip-accent);
       }
       button:hover { filter: brightness(1.08); }
     `;
     doc.head.appendChild(style);
 
     doc.body.innerHTML = `
-      <div class="wrap">
-        <div class="top">
-          <span id="pip-phase" class="phase"></span>
-          <span id="pip-label" class="label"></span>
-        </div>
+      <div class="orb">
+        <svg class="ring-svg" viewBox="0 0 176 176" aria-hidden="true">
+          <circle class="ring-track" cx="88" cy="88" r="${PIP_RING_R}" />
+          <circle
+            id="pip-ring-progress"
+            class="ring-progress"
+            cx="88"
+            cy="88"
+            r="${PIP_RING_R}"
+            stroke-dasharray="${PIP_RING_C}"
+            stroke-dashoffset="0"
+          />
+        </svg>
+        <span id="pip-phase" class="phase"></span>
         <div id="pip-clock" class="clock"></div>
-        <div class="track"><div id="pip-bar" class="bar"></div></div>
         <div class="actions">
           <button id="pip-toggle" class="primary"></button>
           <button id="pip-switch">Trocar</button>
@@ -284,98 +370,6 @@ class PipTimerController {
     });
 
     this.update(state);
-  }
-
-  private async openCanvasFallback(state: PipTimerState): Promise<boolean> {
-    if (!('pictureInPictureEnabled' in document) || !document.pictureInPictureEnabled) {
-      return false;
-    }
-
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = 360;
-      canvas.height = 200;
-      this.canvas = canvas;
-      this.drawCanvas(canvas, state);
-
-      const stream = canvas.captureStream(5);
-      const video = document.createElement('video');
-      video.muted = true;
-      video.playsInline = true;
-      video.srcObject = stream;
-      video.style.position = 'fixed';
-      video.style.width = '1px';
-      video.style.height = '1px';
-      video.style.opacity = '0';
-      video.style.pointerEvents = 'none';
-      document.body.appendChild(video);
-      this.video = video;
-
-      await video.play();
-      await video.requestPictureInPicture();
-      this.fallbackOpen = true;
-
-      video.addEventListener(
-        'leavepictureinpicture',
-        () => {
-          this.fallbackOpen = false;
-          this.cleanupFallback();
-          this.callbacks?.onClose();
-        },
-        { once: true }
-      );
-      return true;
-    } catch {
-      this.cleanupFallback();
-      return false;
-    }
-  }
-
-  private drawCanvas(canvas: HTMLCanvasElement, state: PipTimerState): void {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const isMarathon = state.phase === 'marathon' || state.phase === 'marathon-break';
-    const isBreakLike = state.phase === 'break' || state.phase === 'marathon-break';
-
-    ctx.fillStyle = isBreakLike ? '#d9c3ab' : '#e85002';
-    ctx.font = '600 15px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    const title =
-      state.phase === 'marathon'
-        ? 'APEX · MARATONA'
-        : state.phase === 'marathon-break'
-          ? 'APEX · MARATONA (PAUSA)'
-          : state.phase === 'study'
-            ? 'APEX · ATIVIDADE'
-            : 'APEX · DESCANSO';
-    ctx.fillText(title, canvas.width / 2, 42);
-
-    ctx.fillStyle = '#f9f9f9';
-    ctx.font = '600 64px Inter, sans-serif';
-    ctx.fillText(
-      isMarathon ? formatStopwatch(state.remainingSeconds) : formatClock(state.remainingSeconds),
-      canvas.width / 2,
-      126
-    );
-
-    ctx.fillStyle = '#a7a7a7';
-    ctx.font = '400 14px Inter, sans-serif';
-    const subtitle = state.label.trim() || (state.running ? 'Em andamento' : 'Pausado');
-    ctx.fillText(subtitle.slice(0, 32), canvas.width / 2, 168);
-  }
-
-  private cleanupFallback(): void {
-    if (this.video) {
-      const stream = this.video.srcObject as MediaStream | null;
-      stream?.getTracks().forEach((t) => t.stop());
-      this.video.remove();
-      this.video = null;
-    }
-    this.canvas = null;
   }
 }
 

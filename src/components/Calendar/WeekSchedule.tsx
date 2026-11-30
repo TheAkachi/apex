@@ -71,9 +71,11 @@ export function WeekSchedule({
 
       // Blocos iniciados neste dia
       for (const ev of events) {
+        const effectiveDur =
+          ev.durationMinutes > 0 ? ev.durationMinutes : ev.mode === 'marathon' ? 60 : 0;
         if (ev.date === dateStr) {
           const startMins = timeToMinutes(ev.time);
-          const sameDayDur = Math.min(ev.durationMinutes, 1440 - startMins);
+          const sameDayDur = Math.min(effectiveDur, 1440 - startMins);
           if (sameDayDur > 0) {
             segments.push({
               key: ev.id,
@@ -87,7 +89,7 @@ export function WeekSchedule({
         // Continuação de blocos do dia anterior que viraram a meia-noite (ex: 23:30 -> 00:30)
         if (ev.date === prevDateStr) {
           const startMins = timeToMinutes(ev.time);
-          const overflow = startMins + ev.durationMinutes - 1440;
+          const overflow = startMins + effectiveDur - 1440;
           if (overflow > 0) {
             segments.push({
               key: `${ev.id}-cont`,
@@ -303,7 +305,11 @@ export function WeekSchedule({
                             className="week-event-time"
                             style={ev.completed ? undefined : { color: tone.accent }}
                           >
-                            {seg.continuation ? `00:00 – ${endStr}` : `${ev.time} – ${endStr}`}
+                            {ev.mode === 'marathon' && (!ev.endTime || ev.durationMinutes <= 0)
+                              ? `${ev.time} · Maratona`
+                              : seg.continuation
+                                ? `00:00 – ${endStr}`
+                                : `${ev.time} – ${endStr}`}
                             {ev.category ? ` · ${ev.category}` : ''}
                           </span>
                         )}

@@ -6,10 +6,12 @@ import {
   ChevronRight,
   CircleDot,
   Clock,
+  FileDown,
   Flame,
   Pencil,
   Plus,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import type { CalendarEvent, StudySession } from '../../types/models';
 import { getCategoryTone } from '../../utils/categoryStyle';
@@ -93,6 +95,44 @@ export function AnalyticsView({
       if (mins > 0) activeDaysInPeriod += 1;
     }
 
+    let prevPeriodMinutes = 0;
+    for (let i = daysCount; i < daysCount * 2; i++) {
+      const key = offsetLocalDate(today, -i);
+      prevPeriodMinutes += minutesByDate.get(key) ?? 0;
+    }
+
+    let periodDeltaText = '';
+    if (prevPeriodMinutes > 0) {
+      const diffPct = Math.round(((periodMinutes - prevPeriodMinutes) / prevPeriodMinutes) * 100);
+      periodDeltaText =
+        diffPct > 0
+          ? `+${diffPct}% vs. período anterior`
+          : diffPct < 0
+            ? `${diffPct}% vs. período anterior`
+            : 'Igual ao período anterior';
+    } else if (periodMinutes > 0) {
+      periodDeltaText = 'Primeiro período ativo';
+    }
+
+    // Cálculo do horário de pico de produtividade com base nas sessões registradas
+    const periodBuckets = {
+      morning: { label: 'Manhã (06h–12h)', minutes: 0 },
+      afternoon: { label: 'Tarde (12h–18h)', minutes: 0 },
+      evening: { label: 'Noite (18h–00h)', minutes: 0 },
+      dawn: { label: 'Madrugada (00h–06h)', minutes: 0 },
+    };
+    for (const s of sessions) {
+      const dt = new Date(s.completedAt);
+      const h = Number.isFinite(dt.getHours()) ? dt.getHours() : 14;
+      if (h >= 6 && h < 12) periodBuckets.morning.minutes += s.durationMinutes;
+      else if (h >= 12 && h < 18) periodBuckets.afternoon.minutes += s.durationMinutes;
+      else if (h >= 18) periodBuckets.evening.minutes += s.durationMinutes;
+      else periodBuckets.dawn.minutes += s.durationMinutes;
+    }
+    const sortedBuckets = Object.values(periodBuckets).sort((a, b) => b.minutes - a.minutes);
+    const peakPeriodLabel =
+      sortedBuckets[0] && sortedBuckets[0].minutes > 0 ? sortedBuckets[0].label : null;
+
     let streak = 0;
     const todayMins = minutesByDate.get(formatLocalDate(today)) ?? 0;
     let cursorOffset = todayMins > 0 ? 0 : -1;
@@ -114,14 +154,29 @@ export function AnalyticsView({
     const overdueEvents = events.filter((e) => !e.completed && e.date < todayKey).length;
     const totalEvents = events.length;
 
+    const last7DaysSet = new Set<string>();
+    for (let i = 0; i < 7; i++) {
+      last7DaysSet.add(offsetLocalDate(today, -i));
+    }
+    const weeklyBlitzSessions = sessions.filter(
+      (s) => (s.isBlitz || s.source === 'blitz') && last7DaysSet.has(s.date)
+    );
+    const weeklyBlitzCount = weeklyBlitzSessions.length;
+    const weeklyBlitzMinutes = weeklyBlitzSessions.reduce((acc, s) => acc + s.durationMinutes, 0);
+
     return {
       periodMinutes,
+      prevPeriodMinutes,
+      periodDeltaText,
+      peakPeriodLabel,
       streak,
       totalAllTime,
       resolvedEvents,
       openEvents,
       overdueEvents,
       totalEvents,
+      weeklyBlitzCount,
+      weeklyBlitzMinutes,
     };
   }, [minutesByDate, range, sessions, events]);
 
@@ -293,10 +348,80 @@ export function AnalyticsView({
     setPendingDeleteSession(null);
   };
 
+  const handleExportMarkdownReport = () => {
+    const todayStr = formatLocalDate(new Date());
+    const periodLabel = range === '7d' ? 'Últimos 7 dias' : 'Últimos 30 dias';
+
+    const lines: string[] = [
+      `# Relatório Apex — ${parseLocalDate(todayStr).toLocaleDateString('pt-BR')}`,
+      '',
+      `## Resumo (${periodLabel})`,
+      `- **Tempo no período:** ${formatMinutesHuman(stats.periodMinutes)}${
+        stats.periodDeltaText ? ` (${stats.periodDeltaText})` : ''
+      }`,
+      `- **Acumulado geral:** ${formatMinutesHuman(stats.totalAllTime)}`,
+      `- **Blitz na semana:** ${stats.weeklyBlitzCount} (${formatMinutesHuman(
+        stats.weeklyBlitzMinutes
+      )})`,
+      `- **Sequência atual:** ${stats.streak} ${stats.streak === 1 ? 'dia' : 'dias'}`,
+      ...(stats.peakPeriodLabel ? [`- **Pico de produtividade:** ${stats.peakPeriodLabel}`] : []),
+      `- **Pendências:** ${stats.resolvedEvents} resolvidas · ${stats.openEvents} em aberto`,
+      '',
+    ];
+
+    if (categoryStats.list.length > 0) {
+      lines.push('## Tempo por Categoria');
+      for (const item of categoryStats.list) {
+        const pct =
+          categoryStats.totalMinutes > 0
+            ? Math.round((item.minutes / categoryStats.totalMinutes) * 100)
+            : 0;
+        lines.push(`- **${item.category}:** ${formatMinutesHuman(item.minutes)} (${pct}%)`);
+      }
+      lines.push('');
+    }
+
+    if (sessions.length > 0) {
+      lines.push('## Sessões Recentes');
+      for (const s of sessions.slice(0, 25)) {
+        const datePt = parseLocalDate(s.date).toLocaleDateString('pt-BR');
+        const modeTag =
+          s.source === 'marathon'
+            ? 'Maratona'
+            : s.source === 'blitz' || s.isBlitz
+              ? 'Blitz'
+              : s.source === 'manual'
+                ? 'Manual'
+                : 'Foco';
+        lines.push(
+          `- **${datePt} · ${s.label || 'Atividade'}** — ${formatMinutesHuman(
+            s.durationMinutes
+          )} _(${modeTag})_${s.notes ? `\n  > ${s.notes.replace(/\n/g, ' ')}` : ''}`
+        );
+      }
+      lines.push('');
+    }
+
+    const mdContent = lines.join('\n');
+    try {
+      void navigator.clipboard?.writeText(mdContent);
+    } catch {
+      // ignore
+    }
+
+    const blob = new Blob([mdContent], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `relatorio-apex-${todayStr}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <section className="analytics-layout" aria-label="Constância e gráficos de estudo">
+    <section className="analytics-layout" aria-label="Relatório e gráficos de atividade">
       <div className="analytics-top">
-        <h2 className="analytics-heading">Sua constância</h2>
+        <h2 className="analytics-heading">Seu relatório</h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <SlidingTabs
             ariaLabel="Período do gráfico"
@@ -307,6 +432,15 @@ export function AnalyticsView({
               { value: '30d', label: '30 dias' },
             ]}
           />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleExportMarkdownReport}
+            title="Baixar e copiar resumo do relatório em Markdown (.md)"
+          >
+            <FileDown size={16} />
+            <span>Exportar .md</span>
+          </button>
           <button type="button" className="btn btn-primary" onClick={openNewManualModal}>
             <Plus size={16} />
             <span>Registro manual</span>
@@ -320,7 +454,11 @@ export function AnalyticsView({
             <Clock size={14} /> Total ({range === '7d' ? '7 dias' : '30 dias'})
           </span>
           <span className="kpi-value accent">{formatMinutesHuman(stats.periodMinutes)}</span>
-          <span className="kpi-sub">Acumulado geral: {formatMinutesHuman(stats.totalAllTime)}</span>
+          <span className="kpi-sub">
+            {stats.periodDeltaText
+              ? `${stats.periodDeltaText} · Geral: ${formatMinutesHuman(stats.totalAllTime)}`
+              : `Acumulado geral: ${formatMinutesHuman(stats.totalAllTime)}`}
+          </span>
         </div>
 
         <div className="kpi-card">
@@ -351,19 +489,35 @@ export function AnalyticsView({
 
         <div className="kpi-card">
           <span className="kpi-label">
+            <Zap size={14} /> Blitz na semana
+          </span>
+          <span className="kpi-value">{stats.weeklyBlitzCount}</span>
+          <span className="kpi-sub">
+            {stats.weeklyBlitzCount > 0
+              ? `${formatMinutesHuman(stats.weeklyBlitzMinutes)} em Blitz (últimos 7 dias)`
+              : 'Nenhum Blitz nos últimos 7 dias'}
+          </span>
+        </div>
+
+        <div className="kpi-card">
+          <span className="kpi-label">
             <Flame size={14} /> Sequência atual
           </span>
           <span className="kpi-value">
             {stats.streak} {stats.streak === 1 ? 'dia' : 'dias'}
           </span>
-          <span className="kpi-sub">Dias consecutivos ativos</span>
+          <span className="kpi-sub">
+            {stats.peakPeriodLabel
+              ? `Pico: ${stats.peakPeriodLabel}`
+              : 'Dias consecutivos ativos'}
+          </span>
         </div>
       </div>
 
       <div className="card">
         <div className="chart-card-head">
           <div>
-            <h3 className="chart-title">Mapa de constância · {heatmapYear}</h3>
+            <h3 className="chart-title">Mapa de atividade · {heatmapYear}</h3>
             <span className="chart-sub">Ano inteiro (Jan – Dez) · passe o mouse em um dia</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
@@ -689,13 +843,19 @@ export function AnalyticsView({
                   <div className="session-main">
                     <span className="session-tag">{s.label || 'Atividade'}</span>
                     <span
-                      className={`session-source ${s.source === 'marathon' ? 'is-marathon' : ''}`}
+                      className={`session-source ${
+                        s.source === 'marathon' || s.source === 'blitz' || s.isBlitz
+                          ? 'is-marathon'
+                          : ''
+                      }`}
                     >
                       {s.source === 'marathon'
                         ? 'Maratona'
-                        : s.source === 'manual'
-                          ? 'Manual'
-                          : 'Timer'}
+                        : s.source === 'blitz' || s.isBlitz
+                          ? '⚡ Blitz'
+                          : s.source === 'manual'
+                            ? 'Manual'
+                            : 'Timer'}
                     </span>
                     {s.source === 'marathon' &&
                       (s.breakCount !== undefined || s.breakMinutes !== undefined) && (

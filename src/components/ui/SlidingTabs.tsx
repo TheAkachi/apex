@@ -8,7 +8,7 @@ export interface SlidingTabItem<T extends string> {
 
 interface SlidingTabsProps<T extends string> {
   items: SlidingTabItem<T>[];
-  value: T;
+  value: T | null;
   onChange: (value: T) => void;
   ariaLabel: string;
   className?: string;
@@ -28,8 +28,15 @@ export function SlidingTabs<T extends string>({
 
   const syncPill = (animate: boolean) => {
     const pill = pillRef.current;
-    const activeTab = tabRefs.current.get(value);
-    if (!pill || !activeTab) return;
+    if (!pill) return;
+
+    const activeTab = value !== null ? tabRefs.current.get(value) : undefined;
+    if (!activeTab) {
+      pill.style.opacity = '0';
+      return;
+    }
+
+    pill.style.opacity = '1';
 
     if (!animate) {
       pill.style.transition = 'none';

@@ -3,22 +3,24 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  base: './',
   plugins: [
     react(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       manifest: {
-        name: 'Apex — Foco, Agenda e Constância',
+        name: 'Apex — Foco, Maratona, Agenda e Relatório',
         short_name: 'Apex',
         description:
-          'Aplicativo minimalista de foco (Pomodoro com janela flutuante), planejamento diário com avisos e gráficos de constância.',
-        theme_color: '#000000',
-        background_color: '#000000',
+          'Aplicativo minimalista de foco (Pomodoro e Blitz), maratona sem limite, agenda semanal e relatório de atividade com sincronização na nuvem.',
+        theme_color: '#050509',
+        background_color: '#050509',
         display: 'standalone',
         orientation: 'any',
         lang: 'pt-BR',
-        start_url: '/',
+        start_url: './',
+        scope: './',
         icons: [
           {
             src: 'icon.svg',
@@ -30,6 +32,9 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,woff2,woff}'],
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
       },
     }),
   ],

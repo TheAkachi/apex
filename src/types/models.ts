@@ -2,6 +2,37 @@ export type TimerPhase = 'study' | 'break';
 
 export type AppTab = 'focus' | 'marathon' | 'calendar' | 'analytics';
 
+export type AccentPaletteId =
+  | 'orange'
+  | 'violet'
+  | 'blue'
+  | 'teal'
+  | 'lime'
+  | 'rose'
+  | 'amber'
+  | 'white';
+
+export type WallpaperId = 'none' | 'custom';
+
+export type AmbientEffectId = 'none' | 'rain';
+
+export type AmbientSoundId =
+  | 'rain'
+  | 'brown'
+  | 'pink'
+  | 'fire'
+  | 'ocean'
+  | 'alpha'
+  | 'lofi-beats'
+  | 'synthwave';
+
+export interface CustomAudioLink {
+  id: string;
+  title: string;
+  url: string;
+  kind: 'youtube' | 'spotify' | 'audio';
+}
+
 export interface StudySession {
   id: string;
   /** Data local no formato YYYY-MM-DD */
@@ -20,10 +51,12 @@ export interface StudySession {
   breakMinutes?: number;
   /** Quantidade de pausas feitas (para sessões de Maratona) */
   breakCount?: number;
+  /** Indica se a sessão foi realizada no modo Blitz (10 min) */
+  isBlitz?: boolean;
   /** Timestamp ISO do término ou registro */
   completedAt: string;
   /** Origem da sessão */
-  source: 'timer' | 'manual' | 'marathon';
+  source: 'timer' | 'manual' | 'marathon' | 'blitz';
 }
 
 export const DEFAULT_CATEGORIES = ['Estudo', 'Trabalho', 'Família', 'Amigos'] as const;
@@ -39,6 +72,8 @@ export interface CalendarEvent {
   title: string;
   /** Categoria / nicho da pendência (ex: Estudo, Trabalho, Família, Amigos ou personalizada) */
   category?: string;
+  /** Modo de execução da pendência: Foco (timer regressivo) ou Maratona (fluxo livre) */
+  mode?: 'focus' | 'marathon';
   /** Duração planejada em minutos (calculada ou usada na ponte para o Timer) */
   durationMinutes: number;
   /** Quantos minutos antes avisar (0 = na hora exata, null = sem aviso) */
@@ -65,12 +100,21 @@ export interface DailyPrioritiesRecord {
 export interface ApexSettings {
   defaultStudyMinutes: number;
   defaultBreakMinutes: number;
+  dailyGoalMinutes?: number;
   autoStartBreak: boolean;
   autoCompleteExpiredEvents: boolean;
   soundEnabled: boolean;
   brownNoiseVolume: number;
+  rainLayerVolume?: number;
   demoModeActive: boolean;
   customCategories: string[];
+  accentPalette?: AccentPaletteId;
+  neonEnabled?: boolean;
+  wallpaper?: WallpaperId;
+  wallpaperDim?: number;
+  ambientEffect?: AmbientEffectId;
+  selectedSound?: AmbientSoundId;
+  customAudioLinks?: CustomAudioLink[];
 }
 
 export interface ApexSnapshot {
@@ -85,10 +129,19 @@ export interface ApexSnapshot {
 export const DEFAULT_SETTINGS: ApexSettings = {
   defaultStudyMinutes: 30,
   defaultBreakMinutes: 10,
+  dailyGoalMinutes: 120,
   autoStartBreak: false,
   autoCompleteExpiredEvents: true,
   soundEnabled: true,
-  brownNoiseVolume: 0.28,
+  brownNoiseVolume: 0.35,
+  rainLayerVolume: 0.25,
   demoModeActive: false,
   customCategories: [],
+  accentPalette: 'white',
+  neonEnabled: true,
+  wallpaper: 'none',
+  wallpaperDim: 0.45,
+  ambientEffect: 'rain',
+  selectedSound: 'rain',
+  customAudioLinks: [],
 };

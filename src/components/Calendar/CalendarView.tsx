@@ -9,24 +9,22 @@ import {
   ChevronRight,
   CircleDot,
   Clock,
+  Flame,
   Pencil,
   Play,
   Plus,
   Trash2,
 } from 'lucide-react';
 import type { NotificationStatus } from '../../services/notifications';
-import {
-  DEFAULT_CATEGORIES,
-  type CalendarEvent,
-  type DailyPrioritiesRecord,
-  type DailyPriority,
-  type StudySession,
+import type {
+  CalendarEvent,
+  DailyPrioritiesRecord,
+  DailyPriority,
+  StudySession,
 } from '../../types/models';
 import { getCategoryTone } from '../../utils/categoryStyle';
 import {
   addMinutesToTime,
-  crossesMidnight,
-  diffTimeMinutes,
   formatDateLongPt,
   formatLocalDate,
   formatMinutesHuman,
@@ -34,10 +32,8 @@ import {
   parseLocalDate,
   uid,
 } from '../../utils/date';
-import { Modal } from '../ui/Modal';
 import { SlidingTabs } from '../ui/SlidingTabs';
-import { TimePicker } from '../ui/TimePicker';
-import { Toggle } from '../ui/Toggle';
+import { EventModal } from './EventModal';
 import { WeekSchedule } from './WeekSchedule';
 import './CalendarView.css';
 
@@ -88,27 +84,11 @@ export function CalendarView({
   const [viewMonth, setViewMonth] = useState(selectedParsed.getMonth());
   const [priorityDraft, setPriorityDraft] = useState('');
 
-  // Modal de criar / editar bloco
+  // Modal de criar / editar pendência (reutiliza EventModal)
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
-  const [eventDate, setEventDate] = useState(selectedDate);
-  const [eventTitle, setEventTitle] = useState('');
-  const [eventCategory, setEventCategory] = useState<string>('');
-  const [customCategoryDraft, setCustomCategoryDraft] = useState('');
-  const [saveAsNewCategory, setSaveAsNewCategory] = useState(false);
-  const [eventStartTime, setEventStartTime] = useState('09:00');
-  const [eventEndTime, setEventEndTime] = useState('09:45');
-  const [eventReminder, setEventReminder] = useState<string>('10');
-
-  const availableCategories = useMemo(() => {
-    const merged: string[] = [...DEFAULT_CATEGORIES];
-    for (const c of customCategories) {
-      if (!merged.some((item) => item.toLowerCase() === c.toLowerCase())) {
-        merged.push(c);
-      }
-    }
-    return merged;
-  }, [customCategories]);
+  const [modalDefaultDate, setModalDefaultDate] = useState(selectedDate);
+  const [modalDefaultStartTime, setModalDefaultStartTime] = useState('09:00');
 
   const priorities = useMemo(
     () => allPriorities.find((r) => r.date === selectedDate)?.items ?? [],
@@ -220,98 +200,16 @@ export function CalendarView({
 
   const openNewEventModal = (defaultDate = selectedDate, defaultStartTime = '09:00') => {
     setEditingEvent(null);
-    setEventDate(defaultDate);
-    setEventTitle('');
-    setEventCategory('');
-    setCustomCategoryDraft('');
-    setSaveAsNewCategory(false);
-    setEventStartTime(defaultStartTime);
-    setEventEndTime(addMinutesToTime(defaultStartTime, 60));
-    setEventReminder('10');
+    setModalDefaultDate(defaultDate);
+    setModalDefaultStartTime(defaultStartTime);
     setModalOpen(true);
   };
 
   const openEditEventModal = (ev: CalendarEvent) => {
     setEditingEvent(ev);
-    setEventDate(ev.date);
-    setEventTitle(ev.title);
-    const cat = ev.category ?? '';
-    if (!cat) {
-      setEventCategory('');
-      setCustomCategoryDraft('');
-    } else if (availableCategories.includes(cat)) {
-      setEventCategory(cat);
-      setCustomCategoryDraft('');
-    } else {
-      setEventCategory('__other__');
-      setCustomCategoryDraft(cat === 'Outros' ? '' : cat);
-    }
-    setSaveAsNewCategory(false);
-    setEventStartTime(ev.time);
-    setEventEndTime(getEventEndTime(ev));
-    setEventReminder(ev.reminderMinutesBefore === null ? 'none' : String(ev.reminderMinutesBefore));
+    setModalDefaultDate(ev.date);
+    setModalDefaultStartTime(ev.time);
     setModalOpen(true);
-  };
-
-  const computedDuration = diffTimeMinutes(eventStartTime, eventEndTime);
-  const endsNextDay = crossesMidnight(eventStartTime, eventEndTime);
-
-  const handleStartTimeChange = (nextStart: string) => {
-    const currentDur = diffTimeMinutes(eventStartTime, eventEndTime);
-    setEventStartTime(nextStart);
-    if (nextStart) {
-      const keepDuration = currentDur > 0 ? currentDur : 45;
-      setEventEndTime(addMinutesToTime(nextStart, keepDuration));
-    }
-  };
-
-  const handleSubmitEvent = (e: FormEvent) => {
-    e.preventDefault();
-    const title = eventTitle.trim();
-    if (!title || computedDuration < 1) return;
-
-    const reminderMinutesBefore = eventReminder === 'none' ? null : parseInt(eventReminder, 10);
-
-    let resolvedCategory: string | undefined = eventCategory || undefined;
-    if (eventCategory === '__other__') {
-      const typed = customCategoryDraft.trim();
-      resolvedCategory = typed || 'Outros';
-      if (typed && saveAsNewCategory) {
-        onAddCustomCategory(typed);
-      }
-    }
-
-    if (editingEvent) {
-      onSaveEvent({
-        ...editingEvent,
-        date: eventDate || editingEvent.date,
-        time: eventStartTime,
-        endTime: eventEndTime,
-        title,
-        category: resolvedCategory,
-        durationMinutes: Math.min(480, computedDuration),
-        reminderMinutesBefore,
-        // Se mudou data ou horário, libera o lembrete novamente
-        notifiedAt:
-          editingEvent.date !== eventDate || editingEvent.time !== eventStartTime
-            ? undefined
-            : editingEvent.notifiedAt,
-      });
-    } else {
-      onSaveEvent({
-        id: uid('evt'),
-        date: eventDate || selectedDate,
-        time: eventStartTime,
-        endTime: eventEndTime,
-        title,
-        category: resolvedCategory,
-        durationMinutes: Math.min(480, computedDuration),
-        reminderMinutesBefore,
-        completed: false,
-      });
-    }
-
-    setModalOpen(false);
   };
 
   const reminderLabel = (mins: number | null) => {
@@ -364,6 +262,22 @@ export function CalendarView({
                   {formatShortDateChip(ev.date)}
                 </span>
               )}
+              {ev.mode === 'marathon' && (
+                <span
+                  className="category-pill"
+                  style={{
+                    color: 'var(--accent)',
+                    background: 'var(--accent-soft)',
+                    borderColor: 'rgb(232 80 2 / 35%)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <Flame size={10} />
+                  Maratona
+                </span>
+              )}
               {ev.category && (
                 <span
                   className="category-pill"
@@ -378,7 +292,9 @@ export function CalendarView({
               )}
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Clock size={12} />
-                {ev.time} – {end} · {formatMinutesHuman(ev.durationMinutes)}
+                {ev.mode === 'marathon' && (!ev.endTime || ev.durationMinutes <= 0)
+                  ? `${ev.time} · Sem limite`
+                  : `${ev.time} – ${end} · ${formatMinutesHuman(ev.durationMinutes)}`}
               </span>
               {remText && (
                 <span className="event-badge">
@@ -395,10 +311,14 @@ export function CalendarView({
             type="button"
             className="mini-action accent"
             onClick={() => onStartFocusFromEvent(ev)}
-            title="Iniciar este bloco no Timer"
+            title={
+              ev.mode === 'marathon'
+                ? 'Iniciar esta pendência na Maratona'
+                : 'Iniciar este bloco no Timer'
+            }
           >
-            <Play size={12} />
-            <span>Focar</span>
+            {ev.mode === 'marathon' ? <Flame size={12} /> : <Play size={12} />}
+            <span>{ev.mode === 'marathon' ? 'Maratona' : 'Focar'}</span>
           </button>
           <button
             type="button"
@@ -738,205 +658,17 @@ export function CalendarView({
         </div>
       )}
 
-      <Modal
+      <EventModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingEvent ? 'Editar bloco / aviso' : 'Novo bloco / aviso'}
-      >
-        <form
-          onSubmit={handleSubmitEvent}
-          style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
-        >
-          <div className="field">
-            <label htmlFor="evt-title">Atividade ou matéria</label>
-            <input
-              id="evt-title"
-              type="text"
-              className="input"
-              value={eventTitle}
-              onChange={(e) => setEventTitle(e.target.value)}
-              placeholder="Ex: Estudar Algoritmos, Reunião, Jantar..."
-              required
-              autoFocus
-            />
-          </div>
-
-          <div className="field">
-            <label>Categoria (opcional)</label>
-            <div className="category-chips" role="group" aria-label="Categoria da pendência">
-              {availableCategories.map((cat) => {
-                const active = eventCategory === cat;
-                const tone = getCategoryTone(cat);
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    aria-pressed={active}
-                    className={`category-chip ${active ? 'is-active' : ''}`}
-                    style={
-                      active
-                        ? {
-                            color: tone.accent,
-                            background: tone.bg,
-                            borderColor: tone.accent,
-                          }
-                        : undefined
-                    }
-                    onClick={() => setEventCategory(active ? '' : cat)}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                aria-pressed={eventCategory === '__other__'}
-                className={`category-chip ${eventCategory === '__other__' ? 'is-active' : ''}`}
-                onClick={() =>
-                  setEventCategory(eventCategory === '__other__' ? '' : '__other__')
-                }
-              >
-                Outros
-              </button>
-            </div>
-
-            {eventCategory === '__other__' && (
-              <div className="custom-category-box">
-                <input
-                  type="text"
-                  className="input"
-                  value={customCategoryDraft}
-                  onChange={(e) => setCustomCategoryDraft(e.target.value)}
-                  placeholder="Nome da categoria (ex: Saúde, Finanças, Lazer...)"
-                  maxLength={28}
-                />
-                <div className="save-category-row">
-                  <span>Salvar como categoria fixa para próximas vezes?</span>
-                  <Toggle
-                    checked={saveAsNewCategory}
-                    onChange={setSaveAsNewCategory}
-                    ariaLabel="Salvar nova categoria para próximas vezes"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="field">
-            <label htmlFor="evt-date">Data</label>
-            <input
-              id="evt-date"
-              type="date"
-              className="input"
-              value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="form-grid-2">
-            <div className="field">
-              <label htmlFor="evt-start">Início</label>
-              <TimePicker
-                id="evt-start"
-                value={eventStartTime}
-                onChange={handleStartTimeChange}
-                ariaLabel="Horário de início"
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="evt-end">Previsão de término</label>
-              <TimePicker
-                id="evt-end"
-                value={eventEndTime}
-                onChange={setEventEndTime}
-                ariaLabel="Previsão de término"
-              />
-            </div>
-          </div>
-
-          <div className={`duration-preview ${computedDuration < 1 ? 'is-invalid' : ''}`}>
-            {computedDuration >= 1 ? (
-              <>
-                <span>
-                  Duração prevista{endsNextDay ? ' (termina no dia seguinte)' : ''}
-                </span>
-                <strong>{formatMinutesHuman(computedDuration)}</strong>
-              </>
-            ) : (
-              <span>Escolha um horário de término diferente do horário de início.</span>
-            )}
-          </div>
-
-          <div className="field">
-            <label htmlFor="evt-reminder">Aviso / Lembrete</label>
-            <select
-              id="evt-reminder"
-              className="select"
-              value={eventReminder}
-              onChange={(e) => setEventReminder(e.target.value)}
-            >
-              <option value="0">Na hora exata</option>
-              <option value="5">5 minutos antes</option>
-              <option value="10">10 minutos antes</option>
-              <option value="30">30 minutos antes</option>
-              <option value="none">Sem aviso</option>
-            </select>
-          </div>
-
-          {editingEvent && (
-            <div className="save-category-row" style={{ padding: '4px 0' }}>
-              <span>Marcar esta pendência como concluída</span>
-              <Toggle
-                checked={editingEvent.completed}
-                onChange={(next) => {
-                  const updated: CalendarEvent = {
-                    ...editingEvent,
-                    completed: next,
-                    manualUncompleted: next ? undefined : true,
-                  };
-                  setEditingEvent(updated);
-                  onSaveEvent(updated);
-                }}
-                ariaLabel="Marcar pendência como concluída"
-              />
-            </div>
-          )}
-
-          <div
-            className="modal-actions"
-            style={{ justifyContent: editingEvent ? 'space-between' : 'flex-end' }}
-          >
-            {editingEvent && (
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={() => {
-                  onDeleteEvent(editingEvent.id);
-                  setModalOpen(false);
-                }}
-              >
-                <Trash2 size={15} />
-                <span>Excluir</span>
-              </button>
-            )}
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setModalOpen(false)}
-              >
-                Cancelar
-              </button>
-              <button type="submit" className="btn btn-primary" disabled={computedDuration < 1}>
-                {editingEvent ? 'Salvar alterações' : 'Salvar bloco'}
-              </button>
-            </div>
-          </div>
-        </form>
-      </Modal>
+        editingEvent={editingEvent}
+        defaultDate={modalDefaultDate}
+        defaultStartTime={modalDefaultStartTime}
+        customCategories={customCategories}
+        onSaveEvent={onSaveEvent}
+        onDeleteEvent={onDeleteEvent}
+        onAddCustomCategory={onAddCustomCategory}
+      />
     </section>
   );
 }
