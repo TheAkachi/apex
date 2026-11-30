@@ -6,16 +6,23 @@ import {
   ChevronRight,
   CircleDot,
   Clock,
-  FileDown,
   Flame,
   Pencil,
   Plus,
+  Timer,
   Trash2,
   Zap,
 } from 'lucide-react';
-import type { CalendarEvent, StudySession } from '../../types/models';
+import {
+  DEFAULT_CATEGORIES,
+  type CalendarEvent,
+  type StudySession,
+} from '../../types/models';
 import { getCategoryTone } from '../../utils/categoryStyle';
 import {
+  addMinutesToTime,
+  crossesMidnight,
+  diffTimeMinutes,
   formatLocalDate,
   formatMinutesHuman,
   offsetLocalDate,
@@ -24,14 +31,18 @@ import {
 } from '../../utils/date';
 import { Modal } from '../ui/Modal';
 import { SlidingTabs } from '../ui/SlidingTabs';
+import { TimePicker } from '../ui/TimePicker';
+import { Toggle } from '../ui/Toggle';
 import './AnalyticsView.css';
 
 interface AnalyticsViewProps {
   sessions: StudySession[];
   events: CalendarEvent[];
+  customCategories: string[];
   onOpenPending: () => void;
   onSaveSession: (session: StudySession, isEdit: boolean) => void;
   onDeleteSession: (id: string) => void;
+  onAddCustomCategory: (category: string) => void;
 }
 
 type ChartRange = '7d' | '30d';
@@ -54,21 +65,40 @@ const MONTH_LABELS_PT = [
 export function AnalyticsView({
   sessions,
   events,
+  customCategories,
   onOpenPending,
   onSaveSession,
   onDeleteSession,
+  onAddCustomCategory,
 }: AnalyticsViewProps) {
   const [range, setRange] = useState<ChartRange>('7d');
   const [heatmapYear, setHeatmapYear] = useState<number>(() => new Date().getFullYear());
   const [hoveredCell, setHoveredCell] = useState<{ date: string; minutes: number } | null>(null);
 
-  // Modal unificado para criar ou editar sessão (com anotação)
+  // Modal unificado para criar ou editar sessão (no mesmo formato da agenda)
   const [sessionModalOpen, setSessionModalOpen] = useState(false);
   const [editingSession, setEditingSession] = useState<StudySession | null>(null);
   const [formDate, setFormDate] = useState(formatLocalDate(new Date()));
-  const [formMinutes, setFormMinutes] = useState(30);
   const [formLabel, setFormLabel] = useState('');
+  const [formMode, setFormMode] = useState<'focus' | 'marathon' | 'blitz'>('focus');
+  const [formCategory, setFormCategory] = useState('');
+  const [customCategoryDraft, setCustomCategoryDraft] = useState('');
+  const [saveAsNewCategory, setSaveAsNewCategory] = useState(false);
+  const [formStartTime, setFormStartTime] = useState('09:00');
+  const [formEndTime, setFormEndTime] = useState('09:30');
+  const [formBreakCountDraft, setFormBreakCountDraft] = useState('0');
+  const [formBreakMinsDraft, setFormBreakMinsDraft] = useState('0');
   const [formNotes, setFormNotes] = useState('');
+
+  const availableCategories = useMemo(() => {
+    const merged: string[] = [...DEFAULT_CATEGORIES];
+    for (const c of customCategories) {
+      if (!merged.some((item) => item.toLowerCase() === c.toLowerCase())) {
+        merged.push(c);
+      }
+    }
+    return merged;
+  }, [customCategories]);
 
   // Confirmações antes de excluir ou salvar edição de sessão
   const [pendingDeleteSession, setPendingDeleteSession] = useState<StudySession | null>(null);
@@ -279,11 +309,31 @@ export function AnalyticsView({
     return { list, totalMinutes };
   }, [events, sessions]);
 
+  const computedDuration = diffTimeMinutes(formStartTime, formEndTime);
+  const endsNextDay = crossesMidnight(formStartTime, formEndTime);
+
+  const handleFormStartTimeChange = (nextStart: string) => {
+    const currentDur = diffTimeMinutes(formStartTime, formEndTime);
+    setFormStartTime(nextStart);
+    if (nextStart) {
+      const keepDuration = currentDur > 0 ? currentDur : formMode === 'blitz' ? 10 : 30;
+      setFormEndTime(addMinutesToTime(nextStart, keepDuration));
+    }
+  };
+
   const openNewManualModal = () => {
+    const nowHour = `${String(new Date().getHours()).padStart(2, '0')}:00`;
     setEditingSession(null);
     setFormDate(formatLocalDate(new Date()));
-    setFormMinutes(30);
     setFormLabel('');
+    setFormMode('focus');
+    setFormCategory('');
+    setCustomCategoryDraft('');
+    setSaveAsNewCategory(false);
+    setFormStartTime(nowHour);
+    setFormEndTime(addMinutesToTime(nowHour, 30));
+    setFormBreakCountDraft('0');
+    setFormBreakMinsDraft('0');
     setFormNotes('');
     setSessionModalOpen(true);
   };
@@ -291,24 +341,88 @@ export function AnalyticsView({
   const openEditModal = (session: StudySession) => {
     setEditingSession(session);
     setFormDate(session.date);
-    setFormMinutes(session.durationMinutes);
     setFormLabel(session.label);
+    const mode: 'focus' | 'marathon' | 'blitz' =
+      session.source === 'marathon'
+        ? 'marathon'
+        : session.source === 'blitz' || session.isBlitz
+          ? 'blitz'
+          : 'focus';
+    setFormMode(mode);
+
+    const cat = session.category ?? '';
+    if (!cat) {
+      setFormCategory('');
+      setCustomCategoryDraft('');
+    } else if (availableCategories.includes(cat)) {
+      setFormCategory(cat);
+      setCustomCategoryDraft('');
+    } else {
+      setFormCategory('__other__');
+      setCustomCategoryDraft(cat === 'Outros' ? '' : cat);
+    }
+    setSaveAsNewCategory(false);
+
+    const completedDt = new Date(session.completedAt);
+    const endHHMM = Number.isFinite(completedDt.getHours())
+      ? `${String(completedDt.getHours()).padStart(2, '0')}:${String(
+          completedDt.getMinutes()
+        ).padStart(2, '0')}`
+      : '10:00';
+    const dur = Math.max(1, session.durationMinutes);
+    const startHHMM = addMinutesToTime(endHHMM, -dur);
+
+    setFormStartTime(startHHMM);
+    setFormEndTime(endHHMM);
+    setFormBreakCountDraft(String(session.breakCount ?? 0));
+    setFormBreakMinsDraft(String(session.breakMinutes ?? 0));
     setFormNotes(session.notes ?? '');
     setSessionModalOpen(true);
   };
 
   const handleSubmitSession = (e: FormEvent) => {
     e.preventDefault();
-    const mins = Math.max(1, Math.min(720, formMinutes || 1));
+    if (computedDuration < 1) return;
+
+    const mins = Math.max(1, Math.min(720, computedDuration));
     const trimmedNotes = formNotes.trim();
+
+    let resolvedCategory: string | undefined = formCategory || undefined;
+    if (formCategory === '__other__') {
+      const typed = customCategoryDraft.trim();
+      resolvedCategory = typed || 'Outros';
+      if (typed && saveAsNewCategory) {
+        onAddCustomCategory(typed);
+      }
+    }
+
+    const isMarathon = formMode === 'marathon';
+    const isBlitz = formMode === 'blitz';
+    const source: StudySession['source'] = isMarathon
+      ? 'marathon'
+      : isBlitz
+        ? 'blitz'
+        : editingSession?.source === 'timer'
+          ? 'timer'
+          : 'manual';
+
+    const breakCountVal = isMarathon ? Math.max(0, parseInt(formBreakCountDraft, 10) || 0) : undefined;
+    const breakMinsVal = isMarathon ? Math.max(0, parseInt(formBreakMinsDraft, 10) || 0) : undefined;
 
     if (editingSession) {
       setPendingEditSession({
         ...editingSession,
         date: formDate || editingSession.date,
         durationMinutes: mins,
-        label: formLabel.trim() || 'Atividade',
+        label:
+          formLabel.trim() ||
+          (isMarathon ? 'Maratona' : isBlitz ? 'Blitz (10m)' : 'Atividade'),
+        category: resolvedCategory,
         notes: trimmedNotes || undefined,
+        isBlitz: isBlitz || undefined,
+        breakCount: breakCountVal,
+        breakMinutes: breakMinsVal,
+        source,
       });
       setSessionModalOpen(false);
       return;
@@ -319,10 +433,16 @@ export function AnalyticsView({
         id: uid('sess'),
         date: formDate || formatLocalDate(new Date()),
         durationMinutes: mins,
-        label: formLabel.trim() || 'Atividade registrada',
+        label:
+          formLabel.trim() ||
+          (isMarathon ? 'Maratona' : isBlitz ? 'Blitz (10m)' : 'Atividade registrada'),
+        category: resolvedCategory,
         notes: trimmedNotes || undefined,
+        isBlitz: isBlitz || undefined,
+        breakCount: breakCountVal,
+        breakMinutes: breakMinsVal,
         completedAt: new Date().toISOString(),
-        source: 'manual',
+        source,
       },
       false
     );
@@ -348,76 +468,6 @@ export function AnalyticsView({
     setPendingDeleteSession(null);
   };
 
-  const handleExportMarkdownReport = () => {
-    const todayStr = formatLocalDate(new Date());
-    const periodLabel = range === '7d' ? 'Últimos 7 dias' : 'Últimos 30 dias';
-
-    const lines: string[] = [
-      `# Relatório Apex — ${parseLocalDate(todayStr).toLocaleDateString('pt-BR')}`,
-      '',
-      `## Resumo (${periodLabel})`,
-      `- **Tempo no período:** ${formatMinutesHuman(stats.periodMinutes)}${
-        stats.periodDeltaText ? ` (${stats.periodDeltaText})` : ''
-      }`,
-      `- **Acumulado geral:** ${formatMinutesHuman(stats.totalAllTime)}`,
-      `- **Blitz na semana:** ${stats.weeklyBlitzCount} (${formatMinutesHuman(
-        stats.weeklyBlitzMinutes
-      )})`,
-      `- **Sequência atual:** ${stats.streak} ${stats.streak === 1 ? 'dia' : 'dias'}`,
-      ...(stats.peakPeriodLabel ? [`- **Pico de produtividade:** ${stats.peakPeriodLabel}`] : []),
-      `- **Pendências:** ${stats.resolvedEvents} resolvidas · ${stats.openEvents} em aberto`,
-      '',
-    ];
-
-    if (categoryStats.list.length > 0) {
-      lines.push('## Tempo por Categoria');
-      for (const item of categoryStats.list) {
-        const pct =
-          categoryStats.totalMinutes > 0
-            ? Math.round((item.minutes / categoryStats.totalMinutes) * 100)
-            : 0;
-        lines.push(`- **${item.category}:** ${formatMinutesHuman(item.minutes)} (${pct}%)`);
-      }
-      lines.push('');
-    }
-
-    if (sessions.length > 0) {
-      lines.push('## Sessões Recentes');
-      for (const s of sessions.slice(0, 25)) {
-        const datePt = parseLocalDate(s.date).toLocaleDateString('pt-BR');
-        const modeTag =
-          s.source === 'marathon'
-            ? 'Maratona'
-            : s.source === 'blitz' || s.isBlitz
-              ? 'Blitz'
-              : s.source === 'manual'
-                ? 'Manual'
-                : 'Foco';
-        lines.push(
-          `- **${datePt} · ${s.label || 'Atividade'}** — ${formatMinutesHuman(
-            s.durationMinutes
-          )} _(${modeTag})_${s.notes ? `\n  > ${s.notes.replace(/\n/g, ' ')}` : ''}`
-        );
-      }
-      lines.push('');
-    }
-
-    const mdContent = lines.join('\n');
-    try {
-      void navigator.clipboard?.writeText(mdContent);
-    } catch {
-      // ignore
-    }
-
-    const blob = new Blob([mdContent], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `relatorio-apex-${todayStr}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <section className="analytics-layout" aria-label="Relatório e gráficos de atividade">
       <div className="analytics-top">
@@ -432,15 +482,6 @@ export function AnalyticsView({
               { value: '30d', label: '30 dias' },
             ]}
           />
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleExportMarkdownReport}
-            title="Baixar e copiar resumo do relatório em Markdown (.md)"
-          >
-            <FileDown size={16} />
-            <span>Exportar .md</span>
-          </button>
           <button type="button" className="btn btn-primary" onClick={openNewManualModal}>
             <Plus size={16} />
             <span>Registro manual</span>
@@ -842,6 +883,22 @@ export function AnalyticsView({
                 <div className="session-content">
                   <div className="session-main">
                     <span className="session-tag">{s.label || 'Atividade'}</span>
+                    {s.category &&
+                      (() => {
+                        const tone = getCategoryTone(s.category);
+                        return (
+                          <span
+                            className="category-pill"
+                            style={{
+                              color: tone.accent,
+                              background: tone.bg,
+                              borderColor: tone.border,
+                            }}
+                          >
+                            {s.category}
+                          </span>
+                        );
+                      })()}
                     <span
                       className={`session-source ${
                         s.source === 'marathon' || s.source === 'blitz' || s.isBlitz
@@ -910,46 +967,198 @@ export function AnalyticsView({
           onSubmit={handleSubmitSession}
           style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
         >
-          <div className="form-grid-2">
-            <div className="field">
-              <label htmlFor="sess-date">Data</label>
-              <input
-                id="sess-date"
-                type="date"
-                className="input"
-                value={formDate}
-                onChange={(e) => setFormDate(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="sess-mins">Tempo de atividade (min)</label>
-              <input
-                id="sess-mins"
-                type="number"
-                className="input"
-                min={1}
-                max={720}
-                value={formMinutes}
-                onChange={(e) => setFormMinutes(parseInt(e.target.value, 10) || 1)}
-                required
-              />
-            </div>
-          </div>
-
           <div className="field">
-            <label htmlFor="sess-label">Atividade</label>
+            <label htmlFor="sess-label">Atividade ou matéria</label>
             <input
               id="sess-label"
               type="text"
               className="input"
               value={formLabel}
               onChange={(e) => setFormLabel(e.target.value)}
-              placeholder="Ex: Algoritmos, Reunião, Leitura, Projeto..."
+              placeholder="Ex: Estudar Algoritmos, Reunião, Leitura, Projeto..."
               maxLength={60}
+              required
+              autoFocus
             />
           </div>
+
+          <div className="field">
+            <label>Tipo de execução</label>
+            <div className="category-chips" role="group" aria-label="Tipo de execução da sessão">
+              <button
+                type="button"
+                aria-pressed={formMode === 'focus'}
+                className={`category-chip ${formMode === 'focus' ? 'is-active' : ''}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={() => setFormMode('focus')}
+              >
+                <Timer size={13} />
+                <span>Foco</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={formMode === 'marathon'}
+                className={`category-chip ${formMode === 'marathon' ? 'is-active' : ''}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={() => setFormMode('marathon')}
+              >
+                <Flame size={13} />
+                <span>Maratona</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={formMode === 'blitz'}
+                className={`category-chip ${formMode === 'blitz' ? 'is-active' : ''}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={() => {
+                  setFormMode('blitz');
+                  setFormEndTime(addMinutesToTime(formStartTime, 10));
+                }}
+              >
+                <Zap size={13} />
+                <span>Blitz</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Categoria (opcional)</label>
+            <div className="category-chips" role="group" aria-label="Categoria da atividade">
+              {availableCategories.map((cat) => {
+                const active = formCategory === cat;
+                const tone = getCategoryTone(cat);
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={active}
+                    className={`category-chip ${active ? 'is-active' : ''}`}
+                    style={
+                      active
+                        ? {
+                            color: tone.accent,
+                            background: tone.bg,
+                            borderColor: tone.accent,
+                          }
+                        : undefined
+                    }
+                    onClick={() => setFormCategory(active ? '' : cat)}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                aria-pressed={formCategory === '__other__'}
+                className={`category-chip ${formCategory === '__other__' ? 'is-active' : ''}`}
+                onClick={() => setFormCategory(formCategory === '__other__' ? '' : '__other__')}
+              >
+                Outros
+              </button>
+            </div>
+
+            {formCategory === '__other__' && (
+              <div className="custom-category-box">
+                <input
+                  type="text"
+                  className="input"
+                  value={customCategoryDraft}
+                  onChange={(e) => setCustomCategoryDraft(e.target.value)}
+                  placeholder="Nome da categoria (ex: Saúde, Finanças, Lazer...)"
+                  maxLength={28}
+                />
+                <div className="save-category-row">
+                  <span>Salvar como categoria fixa para próximas vezes?</span>
+                  <Toggle
+                    checked={saveAsNewCategory}
+                    onChange={setSaveAsNewCategory}
+                    ariaLabel="Salvar nova categoria para próximas vezes"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="field">
+            <label htmlFor="sess-date">Data</label>
+            <input
+              id="sess-date"
+              type="date"
+              className="input"
+              value={formDate}
+              onChange={(e) => setFormDate(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="form-grid-2">
+            <div className="field">
+              <label htmlFor="sess-start">Início</label>
+              <TimePicker
+                id="sess-start"
+                value={formStartTime}
+                onChange={handleFormStartTimeChange}
+                ariaLabel="Horário de início da atividade"
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="sess-end">Término</label>
+              <TimePicker
+                id="sess-end"
+                value={formEndTime}
+                onChange={setFormEndTime}
+                ariaLabel="Horário de término da atividade"
+              />
+            </div>
+          </div>
+
+          <div className={`duration-preview ${computedDuration < 1 ? 'is-invalid' : ''}`}>
+            {computedDuration >= 1 ? (
+              <>
+                <span>Duração realizada{endsNextDay ? ' (terminou no dia seguinte)' : ''}</span>
+                <strong>{formatMinutesHuman(computedDuration)}</strong>
+              </>
+            ) : (
+              <span>Escolha um horário de término diferente do horário de início.</span>
+            )}
+          </div>
+
+          {formMode === 'marathon' && (
+            <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="sess-breaks">Pausas feitas (opcional)</label>
+                <input
+                  id="sess-breaks"
+                  type="text"
+                  inputMode="numeric"
+                  className="input"
+                  value={formBreakCountDraft}
+                  onChange={(e) =>
+                    setFormBreakCountDraft(e.target.value.replace(/\D/g, '').slice(0, 2))
+                  }
+                  placeholder="0"
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="sess-break-mins">Descanso total (min)</label>
+                <input
+                  id="sess-break-mins"
+                  type="text"
+                  inputMode="numeric"
+                  className="input"
+                  value={formBreakMinsDraft}
+                  onChange={(e) =>
+                    setFormBreakMinsDraft(e.target.value.replace(/\D/g, '').slice(0, 3))
+                  }
+                  placeholder="0"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="field">
             <label htmlFor="sess-notes">Anotação da sessão (opcional)</label>
@@ -971,7 +1180,7 @@ export function AnalyticsView({
             >
               Cancelar
             </button>
-            <button type="submit" className="btn btn-primary">
+            <button type="submit" className="btn btn-primary" disabled={computedDuration < 1}>
               {editingSession ? 'Salvar alterações' : 'Registrar atividade'}
             </button>
           </div>

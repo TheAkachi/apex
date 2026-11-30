@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   Bell,
   Check,
@@ -6,10 +6,7 @@ import {
   Download,
   ExternalLink,
   RefreshCw,
-  RotateCcw,
   Smartphone,
-  Sparkles,
-  Upload,
 } from 'lucide-react';
 import type { CloudSyncConfig, CloudSyncStatus } from '../../services/cloudSync';
 import type { NotificationStatus } from '../../services/notifications';
@@ -19,14 +16,13 @@ import { Toggle } from '../ui/Toggle';
 
 /**
  * Modal de Configurações Gerais, Sincronização na Nuvem (PC & Celular),
- * Instalação PWA, Notificações, Backup JSON e Modo Demonstração.
+ * Instalação PWA e Notificações.
  */
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   settings: ApexSettings;
   notificationStatus: NotificationStatus;
-  hasRealBackup: boolean;
   cloudConfig: CloudSyncConfig;
   cloudStatus: CloudSyncStatus;
   cloudError: string;
@@ -38,10 +34,6 @@ interface SettingsModalProps {
   onDisconnectCloud: () => void;
   onInstallPwa: () => void;
   onRequestNotifications: () => void;
-  onExportBackup: () => void;
-  onImportBackup: (file: File) => void;
-  onLoadDemoData: () => void;
-  onExitDemoData: () => void;
 }
 
 export function SettingsModal({
@@ -49,7 +41,6 @@ export function SettingsModal({
   onClose,
   settings,
   notificationStatus,
-  hasRealBackup,
   cloudConfig,
   cloudStatus,
   cloudError,
@@ -61,21 +52,15 @@ export function SettingsModal({
   onDisconnectCloud,
   onInstallPwa,
   onRequestNotifications,
-  onExportBackup,
-  onImportBackup,
-  onLoadDemoData,
-  onExitDemoData,
 }: SettingsModalProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [tokenDraft, setTokenDraft] = useState(cloudConfig.githubToken);
+  const [goalDraft, setGoalDraft] = useState(() => String(settings.dailyGoalMinutes ?? 120));
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onImportBackup(file);
-      e.target.value = '';
+  useEffect(() => {
+    if (open) {
+      setGoalDraft(String(settings.dailyGoalMinutes ?? 120));
     }
-  };
+  }, [open, settings.dailyGoalMinutes]);
 
   const handleCloudSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -322,16 +307,25 @@ export function SettingsModal({
             </div>
           </div>
           <input
-            type="number"
+            type="text"
+            inputMode="numeric"
             className="input"
-            min={15}
-            max={720}
-            step={15}
-            value={settings.dailyGoalMinutes ?? 120}
+            value={goalDraft}
             onChange={(e) => {
-              const val = Math.max(15, Math.min(720, parseInt(e.target.value, 10) || 120));
-              onUpdateSettings({ dailyGoalMinutes: val });
+              const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+              setGoalDraft(digits);
+              const parsed = parseInt(digits, 10);
+              if (Number.isFinite(parsed) && parsed >= 1) {
+                onUpdateSettings({ dailyGoalMinutes: Math.min(1440, parsed) });
+              }
             }}
+            onBlur={() => {
+              const parsed = parseInt(goalDraft, 10);
+              const finalVal = Number.isFinite(parsed) && parsed >= 1 ? Math.min(1440, parsed) : 120;
+              setGoalDraft(String(finalVal));
+              onUpdateSettings({ dailyGoalMinutes: finalVal });
+            }}
+            placeholder="120"
             style={{ width: 92, textAlign: 'center' }}
             aria-label="Meta diária de foco em minutos"
           />
@@ -472,75 +466,6 @@ export function SettingsModal({
               <strong style={{ color: 'var(--text)' }}>Esc</strong> · Fechar painéis
             </span>
           </div>
-        </div>
-
-        <div
-          style={{
-            paddingTop: 12,
-            borderTop: '1px solid var(--border)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--muted)' }}>
-            Backup local (JSON)
-          </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-secondary" onClick={onExportBackup}>
-              <Download size={15} />
-              <span>Exportar backup</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload size={15} />
-              <span>Importar backup</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              style={{ display: 'none' }}
-              onChange={handleFileChange}
-            />
-          </div>
-        </div>
-
-        <div
-          style={{
-            paddingTop: 12,
-            borderTop: '1px solid var(--border)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <div>
-            <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--muted)' }}>
-              Modo demonstração (Portfólio)
-            </div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--muted-soft)', marginTop: 2 }}>
-              Preenche gráficos e agenda com dados fictícios para visualização rápida. Seus dados
-              reais ficam salvos para restaurar depois.
-            </div>
-          </div>
-
-          {settings.demoModeActive ? (
-            <button type="button" className="btn btn-danger" onClick={onExitDemoData}>
-              <RotateCcw size={15} />
-              <span>
-                {hasRealBackup ? 'Sair do modo demo e restaurar meus dados' : 'Limpar dados demo'}
-              </span>
-            </button>
-          ) : (
-            <button type="button" className="btn btn-secondary" onClick={onLoadDemoData}>
-              <Sparkles size={15} />
-              <span>Carregar dados de demonstração</span>
-            </button>
-          )}
         </div>
       </div>
     </Modal>

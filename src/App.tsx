@@ -50,18 +50,11 @@ import {
   type NotificationStatus,
 } from './services/notifications';
 import { pipTimer, type PipPhase } from './services/pipTimer';
-import {
-  buildDemoSnapshot,
-  consumeRealBackup,
-  hasRealBackup,
-  saveRealBackupBeforeDemo,
-} from './storage/demoData';
 import { apexRepo } from './storage/indexedDb';
 import {
   DEFAULT_SETTINGS,
   type AmbientSoundId,
   type ApexSettings,
-  type ApexSnapshot,
   type AppTab,
   type CalendarEvent,
   type CustomAudioLink,
@@ -1172,59 +1165,6 @@ export function App() {
     pushToast('Pronto para focar', `"${ev.title}" (${ev.durationMinutes} min) carregado no timer.`);
   };
 
-  const handleExportBackup = async () => {
-    const snapshot = await apexRepo.exportSnapshot();
-    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `apex-backup-${formatLocalDate(new Date())}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    pushToast('Backup exportado', 'Arquivo JSON salvo no seu dispositivo.');
-  };
-
-  const handleImportBackup = async (file: File) => {
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as ApexSnapshot;
-      if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.sessions)) {
-        throw new Error('Formato inválido');
-      }
-      await apexRepo.importSnapshot(parsed);
-      await loadAllData();
-      pushToast('Backup restaurado', 'Seus dados foram importados com sucesso.');
-    } catch {
-      pushToast('Erro ao importar', 'Selecione um arquivo JSON válido exportado pelo Apex.');
-    }
-  };
-
-  const handleLoadDemoData = async () => {
-    const currentSnapshot = await apexRepo.exportSnapshot();
-    saveRealBackupBeforeDemo(currentSnapshot);
-    const demo = buildDemoSnapshot();
-    await apexRepo.importSnapshot(demo);
-    await loadAllData();
-    setSettingsOpen(false);
-    pushToast('Modo demonstração ativo', 'Gráficos e agenda preenchidos para visualização.');
-  };
-
-  const handleExitDemoData = async () => {
-    const realBackup = consumeRealBackup();
-    if (realBackup) {
-      await apexRepo.importSnapshot({
-        ...realBackup,
-        settings: { ...realBackup.settings, demoModeActive: false },
-      });
-    } else {
-      await apexRepo.clearAll();
-      await apexRepo.saveSettings({ ...DEFAULT_SETTINGS, demoModeActive: false });
-    }
-    await loadAllData();
-    setSettingsOpen(false);
-    pushToast('Modo demo desativado', 'Seus dados reais foram restaurados.');
-  };
-
   const todayKey = formatLocalDate(new Date());
 
   const todayStudiedMinutes = useMemo(() => {
@@ -1562,9 +1502,18 @@ export function App() {
           <AnalyticsView
             sessions={sessions}
             events={events}
+            customCategories={settings.customCategories ?? []}
             onOpenPending={() => {
               setCalendarSubView('pending');
               setTab('calendar');
+            }}
+            onAddCustomCategory={(newCategory) => {
+              const trimmed = newCategory.trim();
+              if (!trimmed) return;
+              const current = settings.customCategories ?? [];
+              const exists = current.some((c) => c.toLowerCase() === trimmed.toLowerCase());
+              if (exists) return;
+              handleUpdateSettings({ customCategories: [...current, trimmed] });
             }}
             onSaveSession={(sess, isEdit) => {
               void upsertSession(sess);
@@ -2045,7 +1994,6 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         settings={settings}
         notificationStatus={notificationStatus}
-        hasRealBackup={hasRealBackup()}
         cloudConfig={cloudConfig}
         cloudStatus={cloudStatus}
         cloudError={cloudError}
@@ -2079,10 +2027,6 @@ export function App() {
           });
         }}
         onRequestNotifications={() => void handleRequestNotifications()}
-        onExportBackup={() => void handleExportBackup()}
-        onImportBackup={(file) => void handleImportBackup(file)}
-        onLoadDemoData={() => void handleLoadDemoData()}
-        onExitDemoData={() => void handleExitDemoData()}
       />
 
         <AestheticsModal
