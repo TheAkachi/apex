@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  ArrowRight,
   Bell,
   Calendar as CalendarIcon,
   CalendarRange,
@@ -13,16 +14,25 @@ import {
   Pencil,
   Play,
   Plus,
+  Repeat,
+  Target,
   Trash2,
 } from 'lucide-react';
 import type { NotificationStatus } from '../../services/notifications';
-import type {
-  CalendarEvent,
-  DailyPrioritiesRecord,
-  DailyPriority,
-  StudySession,
+import {
+  DEFAULT_CATEGORIES,
+  type CalendarEvent,
+  type DailyPrioritiesRecord,
+  type DailyPriority,
+  type RecurringDailyGoal,
+  type StudySession,
 } from '../../types/models';
 import { getCategoryTone } from '../../utils/categoryStyle';
+import {
+  getCarryOverGoals,
+  getEffectiveDailyGoals,
+  toggleDailyGoalItem,
+} from '../../utils/dailyGoals';
 import {
   addMinutesToTime,
   formatDateLongPt,
@@ -37,6 +47,8 @@ import { EventModal } from './EventModal';
 import { WeekSchedule } from './WeekSchedule';
 import './CalendarView.css';
 
+export type CalendarSubView = 'agenda' | 'goals' | 'pending';
+
 interface CalendarViewProps {
   subView: CalendarSubView;
   onSubViewChange: (next: CalendarSubView) => void;
@@ -44,18 +56,22 @@ interface CalendarViewProps {
   sessions: StudySession[];
   selectedDate: string;
   allPriorities: DailyPrioritiesRecord[];
+  recurringDailyGoals: RecurringDailyGoal[];
   customCategories: string[];
   notificationStatus: NotificationStatus;
   onSelectDate: (date: string) => void;
   onSaveEvent: (event: CalendarEvent) => void;
   onDeleteEvent: (id: string) => void;
   onSavePriorities: (date: string, items: DailyPriority[]) => void;
+  onAddRecurringGoal: (goal: RecurringDailyGoal) => void;
+  onRemoveRecurringGoal: (id: string) => void;
+  onDeletePriorityItem: (date: string, id: string) => void;
   onAddCustomCategory: (category: string) => void;
   onStartFocusFromEvent: (event: CalendarEvent) => void;
+  onStartFocusFromGoal: (goal: DailyPriority) => void;
   onRequestNotificationPermission: () => void;
 }
 
-type CalendarSubView = 'agenda' | 'pending';
 type PendingFilter = 'open' | 'resolved' | 'all';
 
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -67,14 +83,19 @@ export function CalendarView({
   sessions,
   selectedDate,
   allPriorities,
+  recurringDailyGoals,
   customCategories,
   notificationStatus,
   onSelectDate,
   onSaveEvent,
   onDeleteEvent,
   onSavePriorities,
+  onAddRecurringGoal,
+  onRemoveRecurringGoal,
+  onDeletePriorityItem,
   onAddCustomCategory,
   onStartFocusFromEvent,
+  onStartFocusFromGoal,
   onRequestNotificationPermission,
 }: CalendarViewProps) {
   const todayStr = formatLocalDate(new Date());
@@ -82,7 +103,15 @@ export function CalendarView({
   const [pendingFilter, setPendingFilter] = useState<PendingFilter>('open');
   const [viewYear, setViewYear] = useState(selectedParsed.getFullYear());
   const [viewMonth, setViewMonth] = useState(selectedParsed.getMonth());
-  const [priorityDraft, setPriorityDraft] = useState('');
+
+  // Campos para adicionar meta no painel lateral do dia (visão Mês)
+  const [sidebarGoalDraft, setSidebarGoalDraft] = useState('');
+  const [sidebarGoalRecurring, setSidebarGoalRecurring] = useState(false);
+
+  // Campos para adicionar meta na visão dedicada de Metas Diárias
+  const [mainGoalDraft, setMainGoalDraft] = useState('');
+  const [mainGoalCategory, setMainGoalCategory] = useState('');
+  const [mainGoalRecurring, setMainGoalRecurring] = useState(false);
 
   // Modal de criar / editar pendência (reutiliza EventModal)
   const [modalOpen, setModalOpen] = useState(false);
@@ -90,13 +119,50 @@ export function CalendarView({
   const [modalDefaultDate, setModalDefaultDate] = useState(selectedDate);
   const [modalDefaultStartTime, setModalDefaultStartTime] = useState('09:00');
 
-  const priorities = useMemo(
-    () => allPriorities.find((r) => r.date === selectedDate)?.items ?? [],
-    [allPriorities, selectedDate]
+  const availableCategories = useMemo(() => {
+    const merged: string[] = [...DEFAULT_CATEGORIES];
+    for (const c of customCategories) {
+      if (!merged.some((item) => item.toLowerCase() === c.toLowerCase())) {
+        merged.push(c);
+      }
+    }
+    return merged;
+  }, [customCategories]);
+
+  const selectedDayGoals = useMemo(
+    () => getEffectiveDailyGoals(selectedDate, allPriorities, recurringDailyGoals),
+    [selectedDate, allPriorities, recurringDailyGoals]
+  );
+
+  const todayGoals = useMemo(
+    () => getEffectiveDailyGoals(todayStr, allPriorities, recurringDailyGoals),
+    [todayStr, allPriorities, recurringDailyGoals]
+  );
+
+  const carryOverGoals = useMemo(
+    () => getCarryOverGoals(todayStr, allPriorities),
+    [todayStr, allPriorities]
+  );
+
+  const openTodayGoalsCount = useMemo(
+    () => todayGoals.filter((g) => !g.done).length,
+    [todayGoals]
+  );
+
+  const doneTodayGoalsCount = useMemo(
+    () => todayGoals.filter((g) => g.done).length,
+    [todayGoals]
   );
 
   const eventDatesSet = useMemo(() => new Set(events.map((e) => e.date)), [events]);
   const studyDatesSet = useMemo(() => new Set(sessions.map((s) => s.date)), [sessions]);
+  const goalDatesSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of allPriorities) {
+      if (r.items.length > 0) set.add(r.date);
+    }
+    return set;
+  }, [allPriorities]);
 
   const calendarCells = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1);
@@ -171,28 +237,108 @@ export function CalendarView({
     onSelectDate(formatLocalDate(now));
   };
 
-  const handleAddPriority = (e: FormEvent) => {
+  const handleAddSidebarGoal = (e: FormEvent) => {
     e.preventDefault();
-    const text = priorityDraft.trim();
-    if (!text || priorities.length >= 3) return;
-    onSavePriorities(selectedDate, [...priorities, { id: uid('prio'), text, done: false }]);
-    setPriorityDraft('');
+    const text = sidebarGoalDraft.trim();
+    if (!text) return;
+
+    if (sidebarGoalRecurring) {
+      onAddRecurringGoal({
+        id: uid('rgoal'),
+        text,
+        createdDate: selectedDate < todayStr ? selectedDate : todayStr,
+      });
+    } else {
+      const stored = allPriorities.find((r) => r.date === selectedDate)?.items ?? [];
+      onSavePriorities(selectedDate, [
+        ...stored,
+        { id: uid('goal'), text, done: false, updatedAt: new Date().toISOString() },
+      ]);
+    }
+    setSidebarGoalDraft('');
   };
 
-  const handleTogglePriorityForDate = (date: string, id: string) => {
-    const list = allPriorities.find((r) => r.date === date)?.items ?? [];
-    onSavePriorities(
-      date,
-      list.map((p) => (p.id === id ? { ...p, done: !p.done } : p))
-    );
+  const handleAddMainGoal = (e: FormEvent) => {
+    e.preventDefault();
+    const text = mainGoalDraft.trim();
+    if (!text) return;
+
+    const category = mainGoalCategory || undefined;
+    if (mainGoalRecurring) {
+      onAddRecurringGoal({
+        id: uid('rgoal'),
+        text,
+        category,
+        createdDate: todayStr,
+      });
+    } else {
+      const stored = allPriorities.find((r) => r.date === todayStr)?.items ?? [];
+      onSavePriorities(todayStr, [
+        ...stored,
+        {
+          id: uid('goal'),
+          text,
+          category,
+          done: false,
+          updatedAt: new Date().toISOString(),
+        },
+      ]);
+    }
+
+    setMainGoalDraft('');
   };
 
-  const handleDeletePriorityForDate = (date: string, id: string) => {
-    const list = allPriorities.find((r) => r.date === date)?.items ?? [];
-    onSavePriorities(
-      date,
-      list.filter((p) => p.id !== id)
-    );
+  const handleToggleGoal = (date: string, goal: DailyPriority) => {
+    const stored = allPriorities.find((r) => r.date === date)?.items ?? [];
+    onSavePriorities(date, toggleDailyGoalItem(date, goal, stored));
+  };
+
+  const handleDeleteGoal = (date: string, goal: DailyPriority) => {
+    if (goal.recurringGoalId) {
+      onRemoveRecurringGoal(goal.recurringGoalId);
+      return;
+    }
+    onDeletePriorityItem(date, goal.id);
+  };
+
+  const handleMoveGoalToToday = (fromDate: string, goal: DailyPriority) => {
+    // Remove da data antiga e adiciona em hoje
+    onDeletePriorityItem(fromDate, goal.id);
+    const todayStored = allPriorities.find((r) => r.date === todayStr)?.items ?? [];
+    onSavePriorities(todayStr, [
+      ...todayStored,
+      {
+        ...goal,
+        id: uid('goal'),
+        done: false,
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+  };
+
+  const handleMoveAllCarryOverToToday = () => {
+    if (carryOverGoals.length === 0) return;
+    const byDate = new Map<string, Set<string>>();
+    for (const entry of carryOverGoals) {
+      const set = byDate.get(entry.date) ?? new Set<string>();
+      set.add(entry.goal.id);
+      byDate.set(entry.date, set);
+    }
+
+    for (const [date, idsToRemove] of byDate.entries()) {
+      for (const id of idsToRemove) {
+        onDeletePriorityItem(date, id);
+      }
+    }
+
+    const todayStored = allPriorities.find((r) => r.date === todayStr)?.items ?? [];
+    const movedItems: DailyPriority[] = carryOverGoals.map(({ goal }) => ({
+      ...goal,
+      id: uid('goal'),
+      done: false,
+      updatedAt: new Date().toISOString(),
+    }));
+    onSavePriorities(todayStr, [...todayStored, ...movedItems]);
   };
 
   const getEventEndTime = (ev: CalendarEvent): string =>
@@ -224,6 +370,76 @@ export function CalendarView({
       day: '2-digit',
       month: '2-digit',
     });
+  };
+
+  const renderGoalItem = (goal: DailyPriority, date: string) => {
+    const tone = getCategoryTone(goal.category);
+    return (
+      <div key={goal.id} className={`priority-item ${goal.done ? 'is-done' : ''}`}>
+        <button
+          type="button"
+          className={`check-circle ${goal.done ? 'checked' : ''}`}
+          onClick={() => handleToggleGoal(date, goal)}
+          aria-label="Concluir meta diária"
+        >
+          {goal.done && <Check size={12} strokeWidth={3} />}
+        </button>
+
+        <div className="goal-item-body">
+          <span className="priority-text">{goal.text}</span>
+          {(goal.category || goal.recurringGoalId) && (
+            <div className="goal-item-badges">
+              {goal.recurringGoalId && (
+                <span className="goal-recurring-pill" title="Meta fixa que se repete todos os dias">
+                  <Repeat size={10} />
+                  <span>Todos os dias</span>
+                </span>
+              )}
+              {goal.category && (
+                <span
+                  className="category-pill"
+                  style={{
+                    color: tone.accent,
+                    background: tone.bg,
+                    borderColor: tone.border,
+                  }}
+                >
+                  {goal.category}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="goal-item-actions">
+          {!goal.done && (
+            <button
+              type="button"
+              className="mini-action accent"
+              onClick={() => onStartFocusFromGoal(goal)}
+              title="Focar nesta meta agora"
+            >
+              <Play size={11} />
+              <span>Focar</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-ghost"
+            style={{ padding: 4 }}
+            onClick={() => handleDeleteGoal(date, goal)}
+            title={
+              goal.recurringGoalId
+                ? 'Remover meta fixa diária'
+                : 'Remover meta deste dia'
+            }
+            aria-label="Remover meta"
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </div>
+    );
   };
 
   const renderEventCard = (ev: CalendarEvent, showDateChip = false) => {
@@ -268,7 +484,7 @@ export function CalendarView({
                   style={{
                     color: 'var(--accent)',
                     background: 'var(--accent-soft)',
-                    borderColor: 'rgb(232 80 2 / 35%)',
+                    borderColor: 'var(--border-strong)',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: 4,
@@ -342,8 +558,17 @@ export function CalendarView({
     );
   };
 
+  const selectedGoalsDoneCount = selectedDayGoals.filter((g) => g.done).length;
+  const selectedGoalsPct =
+    selectedDayGoals.length > 0
+      ? Math.round((selectedGoalsDoneCount / selectedDayGoals.length) * 100)
+      : 0;
+
+  const todayGoalsPct =
+    todayGoals.length > 0 ? Math.round((doneTodayGoalsCount / todayGoals.length) * 100) : 0;
+
   return (
-    <section className="calendar-wrapper" aria-label="Calendário e pendências">
+    <section className="calendar-wrapper" aria-label="Calendário, metas diárias e pendências">
       <div className="calendar-top-bar">
         <SlidingTabs
           ariaLabel="Visão do calendário"
@@ -351,6 +576,14 @@ export function CalendarView({
           onChange={onSubViewChange}
           items={[
             { value: 'agenda', label: 'Mês', icon: <CalendarIcon size={14} /> },
+            {
+              value: 'goals',
+              label:
+                openTodayGoalsCount > 0
+                  ? `Metas (${openTodayGoalsCount})`
+                  : 'Metas diárias',
+              icon: <Target size={14} />,
+            },
             {
               value: 'pending',
               label: pendingEventsCount > 0 ? `Pendências (${pendingEventsCount})` : 'Pendências',
@@ -362,14 +595,213 @@ export function CalendarView({
         <button
           type="button"
           className="btn btn-primary"
-          onClick={() => openNewEventModal(subView === 'pending' ? todayStr : selectedDate)}
+          onClick={() => openNewEventModal(subView === 'agenda' ? selectedDate : todayStr)}
         >
           <Plus size={16} />
           <span>Agendar bloco</span>
         </button>
       </div>
 
-      {subView === 'pending' ? (
+      {subView === 'goals' ? (
+        <div className="pending-section-stack">
+          <div className="pending-summary-grid">
+            <div className="pending-stat-card">
+              <div className="pending-stat-info">
+                <span className="pending-stat-label">
+                  <Target size={14} /> Metas de hoje concluídas
+                </span>
+                <span className="pending-stat-sub">
+                  {todayGoals.length === 0
+                    ? 'Adicione suas metas para guiar o dia'
+                    : openTodayGoalsCount === 0
+                      ? '100% das metas de hoje cumpridas!'
+                      : `Faltam ${openTodayGoalsCount} ${
+                          openTodayGoalsCount === 1 ? 'meta' : 'metas'
+                        } hoje`}
+                </span>
+              </div>
+              <span className="pending-stat-value accent">
+                {doneTodayGoalsCount}/{todayGoals.length}
+              </span>
+            </div>
+
+            <div className="pending-stat-card">
+              <div className="pending-stat-info">
+                <span className="pending-stat-label">
+                  <Repeat size={14} /> Metas fixas (Todos os dias)
+                </span>
+                <span className="pending-stat-sub">
+                  {recurringDailyGoals.length > 0
+                    ? 'Renovadas automaticamente a cada novo dia'
+                    : 'Hábitos ou metas que valem para todo dia'}
+                </span>
+              </div>
+              <span className="pending-stat-value">{recurringDailyGoals.length}</span>
+            </div>
+          </div>
+
+          {/* Card Principal: Metas Diárias de Hoje */}
+          <div className="card">
+            <div className="pending-report-head">
+              <div>
+                <h3 className="pending-report-title">Metas diárias de hoje</h3>
+                <p className="day-sub" style={{ marginTop: 3 }}>
+                  Diferente das pendências com horário marcado, suas metas organizam o que importa
+                  concluir ao longo do dia.
+                </p>
+              </div>
+              {todayGoals.length > 0 && (
+                <span className="event-badge">
+                  <CheckCircle2 size={12} />
+                  {todayGoalsPct}% concluído
+                </span>
+              )}
+            </div>
+
+            {todayGoals.length > 0 && (
+              <div className="goal-progress-track" aria-hidden="true">
+                <div
+                  className="goal-progress-fill"
+                  style={{ width: `${todayGoalsPct}%` }}
+                />
+              </div>
+            )}
+
+            <form className="goal-creator-box" onSubmit={handleAddMainGoal}>
+              <div className="goal-creator-row">
+                <input
+                  type="text"
+                  className="input"
+                  value={mainGoalDraft}
+                  onChange={(e) => setMainGoalDraft(e.target.value)}
+                  placeholder="Ex: Estudar 2 capítulos, revisar código, ler 20 páginas..."
+                  maxLength={90}
+                  aria-label="Nova meta diária"
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={!mainGoalDraft.trim()}
+                >
+                  <Plus size={16} />
+                  <span>Adicionar meta</span>
+                </button>
+              </div>
+
+              <div className="goal-creator-options">
+                <div className="category-chips">
+                  <button
+                    type="button"
+                    className={`category-chip ${mainGoalCategory === '' ? 'is-active' : ''}`}
+                    onClick={() => setMainGoalCategory('')}
+                  >
+                    Sem categoria
+                  </button>
+                  {availableCategories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`category-chip ${mainGoalCategory === cat ? 'is-active' : ''}`}
+                      onClick={() => setMainGoalCategory(cat)}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className={`category-chip ${mainGoalRecurring ? 'is-active' : ''}`}
+                  onClick={() => setMainGoalRecurring((v) => !v)}
+                  title="Quando ativado, esta meta aparece automaticamente todos os dias"
+                >
+                  <Repeat size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
+                  {mainGoalRecurring ? 'Repetir todos os dias' : 'Apenas hoje'}
+                </button>
+              </div>
+            </form>
+
+            {todayGoals.length === 0 ? (
+              <div className="empty-state" style={{ marginTop: 14 }}>
+                Nenhuma meta definida para hoje ainda. Digite acima o que você quer realizar hoje!
+              </div>
+            ) : (
+              <div className="priority-list" style={{ marginTop: 14 }}>
+                {todayGoals.map((goal) => renderGoalItem(goal, todayStr))}
+              </div>
+            )}
+          </div>
+
+          {/* Metas não concluídas de dias anteriores */}
+          {carryOverGoals.length > 0 && (
+            <div className="card">
+              <div className="pending-report-head">
+                <div>
+                  <h3 className="pending-report-title">
+                    Metas pendentes de dias anteriores ({carryOverGoals.length})
+                  </h3>
+                  <p className="day-sub" style={{ marginTop: 2 }}>
+                    Traga para hoje com 1 clique ou conclua/descarte o que ficou para trás.
+                  </p>
+                </div>
+                {carryOverGoals.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: '0.78rem' }}
+                    onClick={handleMoveAllCarryOverToToday}
+                  >
+                    <ArrowRight size={14} />
+                    <span>Trazer todas para hoje</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="priority-list">
+                {carryOverGoals.map(({ date, goal }) => (
+                  <div key={`${date}_${goal.id}`} className="priority-item">
+                    <button
+                      type="button"
+                      className="check-circle"
+                      onClick={() => handleToggleGoal(date, goal)}
+                      aria-label="Concluir meta"
+                    />
+                    <div className="goal-item-body">
+                      <span className="priority-text">{goal.text}</span>
+                      <div className="goal-item-badges">
+                        <span className="date-chip is-overdue">{formatShortDateChip(date)}</span>
+                        {goal.category && (
+                          <span className="date-chip">{goal.category}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="goal-item-actions">
+                      <button
+                        type="button"
+                        className="mini-action accent"
+                        onClick={() => handleMoveGoalToToday(date, goal)}
+                        title="Mover esta meta para a lista de hoje"
+                      >
+                        <ArrowRight size={12} />
+                        <span>Para hoje</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        style={{ padding: 4 }}
+                        onClick={() => onDeletePriorityItem(date, goal.id)}
+                        aria-label="Excluir meta antiga"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : subView === 'pending' ? (
         <div className="pending-section-stack">
           <div className="pending-summary-grid">
             <button
@@ -510,6 +942,7 @@ export function CalendarView({
                 const isToday = cell.dateStr === todayStr;
                 const hasEvent = eventDatesSet.has(cell.dateStr);
                 const hasStudy = studyDatesSet.has(cell.dateStr);
+                const hasGoal = goalDatesSet.has(cell.dateStr);
 
                 return (
                   <button
@@ -535,6 +968,7 @@ export function CalendarView({
                     <span>{cell.day}</span>
                     <span className="cal-dots" aria-hidden="true">
                       {hasEvent && <span className="cal-dot" />}
+                      {hasGoal && <span className="cal-dot goal" />}
                       {hasStudy && <span className="cal-dot study" />}
                     </span>
                   </button>
@@ -545,6 +979,9 @@ export function CalendarView({
             <div className="cal-legend">
               <span>
                 <span className="cal-dot" /> Agenda / aviso
+              </span>
+              <span>
+                <span className="cal-dot goal" /> Meta diária
               </span>
               <span>
                 <span className="cal-dot study" /> Atividade registrada
@@ -572,6 +1009,9 @@ export function CalendarView({
                 <div>
                   <h3 className="day-title">{formatDateLongPt(selectedDate)}</h3>
                   <p className="day-sub">
+                    {selectedDayGoals.length > 0
+                      ? `${selectedGoalsDoneCount}/${selectedDayGoals.length} metas · `
+                      : ''}
                     {dayEvents.length === 0
                       ? 'Nenhum bloco agendado'
                       : `${dayEvents.length} ${dayEvents.length === 1 ? 'bloco agendado' : 'blocos agendados'}`}
@@ -590,59 +1030,65 @@ export function CalendarView({
 
             <div className="card">
               <p className="section-label">
-                <span>Top 3 do dia</span>
-                <span>{priorities.length}/3</span>
+                <span>Metas diárias</span>
+                <span>
+                  {selectedDayGoals.length > 0
+                    ? `${selectedGoalsDoneCount}/${selectedDayGoals.length} (${selectedGoalsPct}%)`
+                    : 'Livre'}
+                </span>
               </p>
 
-              <div className="priority-list">
-                {priorities.map((item) => (
-                  <div key={item.id} className={`priority-item ${item.done ? 'is-done' : ''}`}>
-                    <button
-                      type="button"
-                      className={`check-circle ${item.done ? 'checked' : ''}`}
-                      onClick={() => handleTogglePriorityForDate(selectedDate, item.id)}
-                      aria-label="Marcar prioridade"
-                    >
-                      {item.done && <Check size={12} strokeWidth={3} />}
-                    </button>
-                    <span className="priority-text">{item.text}</span>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      style={{ padding: 4 }}
-                      onClick={() => handleDeletePriorityForDate(selectedDate, item.id)}
-                      aria-label="Remover prioridade"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+              {selectedDayGoals.length > 0 && (
+                <>
+                  <div className="goal-progress-track" aria-hidden="true">
+                    <div
+                      className="goal-progress-fill"
+                      style={{ width: `${selectedGoalsPct}%` }}
+                    />
                   </div>
-                ))}
-              </div>
-
-              {priorities.length < 3 && (
-                <form className="priority-form" onSubmit={handleAddPriority}>
-                  <input
-                    type="text"
-                    className="input"
-                    value={priorityDraft}
-                    onChange={(e) => setPriorityDraft(e.target.value)}
-                    placeholder="Adicionar prioridade essencial..."
-                    maxLength={70}
-                  />
-                  <button
-                    type="submit"
-                    className="btn btn-secondary"
-                    aria-label="Adicionar prioridade"
-                  >
-                    <Plus size={16} />
-                  </button>
-                </form>
+                  <div className="priority-list">
+                    {selectedDayGoals.map((item) => renderGoalItem(item, selectedDate))}
+                  </div>
+                </>
               )}
+
+              <form className="priority-form" onSubmit={handleAddSidebarGoal}>
+                <input
+                  type="text"
+                  className="input"
+                  value={sidebarGoalDraft}
+                  onChange={(e) => setSidebarGoalDraft(e.target.value)}
+                  placeholder="Adicionar meta para este dia..."
+                  maxLength={90}
+                />
+                <button
+                  type="button"
+                  className={`mini-action ${sidebarGoalRecurring ? 'is-recurring-on' : ''}`}
+                  style={{ height: 'auto', padding: '0 10px' }}
+                  onClick={() => setSidebarGoalRecurring((v) => !v)}
+                  title={
+                    sidebarGoalRecurring
+                      ? 'Meta fixa ativa: aparecerá todos os dias'
+                      : 'Clique para repetir esta meta todos os dias'
+                  }
+                  aria-label="Repetir meta todos os dias"
+                >
+                  <Repeat size={14} />
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-secondary"
+                  disabled={!sidebarGoalDraft.trim()}
+                  aria-label="Adicionar meta diária"
+                >
+                  <Plus size={16} />
+                </button>
+              </form>
             </div>
 
             <div className="card">
               <p className="section-label">
-                <span>Blocos e avisos</span>
+                <span>Pendências com horário</span>
               </p>
 
               {dayEvents.length === 0 ? (

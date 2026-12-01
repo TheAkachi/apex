@@ -13,8 +13,11 @@ import {
   PictureInPicture2,
   Play,
   Plus,
+  Repeat,
   Settings,
+  Target,
   Timer,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
@@ -25,7 +28,7 @@ import {
 } from './components/Aesthetics/WallpaperStage';
 import { AnalyticsView } from './components/Analytics/AnalyticsView';
 import { AudioModal, FloatingEmbedPlayer } from './components/Audio/AudioModal';
-import { CalendarView } from './components/Calendar/CalendarView';
+import { CalendarView, type CalendarSubView } from './components/Calendar/CalendarView';
 import { EventModal } from './components/Calendar/EventModal';
 import { FocusView } from './components/Focus/FocusView';
 import { MarathonView, type MarathonStatus } from './components/Marathon/MarathonView';
@@ -59,6 +62,8 @@ import {
   type CalendarEvent,
   type CustomAudioLink,
   type DailyPrioritiesRecord,
+  type DailyPriority,
+  type RecurringDailyGoal,
   type StudySession,
   type TimerPhase,
 } from './types/models';
@@ -69,6 +74,7 @@ import {
   formatStopwatch,
   uid,
 } from './utils/date';
+import { getEffectiveDailyGoals, toggleDailyGoalItem } from './utils/dailyGoals';
 import { getCategoryTone } from './utils/categoryStyle';
 
 interface ToastItem {
@@ -93,12 +99,14 @@ type TimersMap = Record<TimerPhase, PhaseTimer>;
 
 export function App() {
   const [tab, setTab] = useState<AppTab>('focus');
-  const [calendarSubView, setCalendarSubView] = useState<'agenda' | 'pending'>('agenda');
+  const [calendarSubView, setCalendarSubView] = useState<CalendarSubView>('agenda');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aestheticsOpen, setAestheticsOpen] = useState(false);
   const [audioModalOpen, setAudioModalOpen] = useState(false);
   const [tasksDrawerOpen, setTasksDrawerOpen] = useState(false);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
+  const [drawerGoalDraft, setDrawerGoalDraft] = useState('');
+  const [drawerGoalRecurring, setDrawerGoalRecurring] = useState(false);
   const [activeCustomLink, setActiveCustomLink] = useState<CustomAudioLink | null>(null);
   const [customWallpaperUrl, setCustomWallpaperUrl] = useState<string | null>(() => {
     try {
@@ -1139,6 +1147,56 @@ export function App() {
     }
   };
 
+  const handleSavePriorities = useCallback((date: string, items: DailyPriority[]) => {
+    const record: DailyPrioritiesRecord = { date, items };
+    setAllPriorities((prev) => {
+      const exists = prev.some((r) => r.date === date);
+      return exists ? prev.map((r) => (r.date === date ? record : r)) : [...prev, record];
+    });
+    void apexRepo.savePriorities(record);
+  }, []);
+
+  const handleDeletePriorityItem = useCallback((date: string, id: string) => {
+    recordDeletedId(id);
+    setAllPriorities((prev) => {
+      const found = prev.find((r) => r.date === date);
+      if (!found) return prev;
+      const nextItems = found.items.filter((item) => item.id !== id);
+      const record: DailyPrioritiesRecord = { date, items: nextItems };
+      void apexRepo.savePriorities(record);
+      return prev.map((r) => (r.date === date ? record : r));
+    });
+  }, []);
+
+  const handleAddRecurringGoal = (goal: RecurringDailyGoal) => {
+    const current = settings.recurringDailyGoals ?? [];
+    handleUpdateSettings({ recurringDailyGoals: [...current, goal] });
+  };
+
+  const handleRemoveRecurringGoal = (id: string) => {
+    recordDeletedId(id);
+    const current = settings.recurringDailyGoals ?? [];
+    handleUpdateSettings({
+      recurringDailyGoals: current.filter((g) => g.id !== id),
+    });
+  };
+
+  const handleStartFocusFromGoal = (goal: DailyPriority) => {
+    if (tab === 'marathon') {
+      setMarathonLabel(goal.text);
+      pushToast('Meta carregada', `"${goal.text}" pronta no modo Maratona.`);
+      return;
+    }
+
+    endTimesRef.current.study = null;
+    resetActiveSessionTracking();
+    activeCategoryRef.current = goal.category;
+    setViewedPhase('study');
+    setLabel(goal.text);
+    setTab('focus');
+    pushToast('Meta no foco', `"${goal.text}" carregada no cronômetro.`);
+  };
+
   const handleStartFocusFromEvent = (ev: CalendarEvent) => {
     if (ev.mode === 'marathon') {
       setMarathonLabel(ev.title);
@@ -1182,8 +1240,8 @@ export function App() {
   );
 
   const todayPriorities = useMemo(
-    () => allPriorities.find((r) => r.date === todayKey)?.items ?? [],
-    [allPriorities, todayKey]
+    () => getEffectiveDailyGoals(todayKey, allPriorities, settings.recurringDailyGoals ?? []),
+    [allPriorities, settings.recurringDailyGoals, todayKey]
   );
 
   const currentTimer = timers[viewedPhase];
@@ -1462,6 +1520,7 @@ export function App() {
             sessions={sessions}
             selectedDate={selectedDate}
             allPriorities={allPriorities}
+            recurringDailyGoals={settings.recurringDailyGoals ?? []}
             customCategories={settings.customCategories ?? []}
             notificationStatus={notificationStatus}
             onSelectDate={setSelectedDate}
@@ -1477,14 +1536,10 @@ export function App() {
               void apexRepo.deleteEvent(id);
               setEvents((prev) => prev.filter((e) => e.id !== id));
             }}
-            onSavePriorities={(date, items) => {
-              const record: DailyPrioritiesRecord = { date, items };
-              setAllPriorities((prev) => {
-                const exists = prev.some((r) => r.date === date);
-                return exists ? prev.map((r) => (r.date === date ? record : r)) : [...prev, record];
-              });
-              void apexRepo.savePriorities(record);
-            }}
+            onSavePriorities={handleSavePriorities}
+            onAddRecurringGoal={handleAddRecurringGoal}
+            onRemoveRecurringGoal={handleRemoveRecurringGoal}
+            onDeletePriorityItem={handleDeletePriorityItem}
             onAddCustomCategory={(newCategory) => {
               const trimmed = newCategory.trim();
               if (!trimmed) return;
@@ -1494,6 +1549,7 @@ export function App() {
               handleUpdateSettings({ customCategories: [...current, trimmed] });
             }}
             onStartFocusFromEvent={handleStartFocusFromEvent}
+            onStartFocusFromGoal={handleStartFocusFromGoal}
             onRequestNotificationPermission={() => void handleRequestNotifications()}
           />
         )}
@@ -1502,9 +1558,14 @@ export function App() {
           <AnalyticsView
             sessions={sessions}
             events={events}
+            todayGoals={todayPriorities}
             customCategories={settings.customCategories ?? []}
             onOpenPending={() => {
               setCalendarSubView('pending');
+              setTab('calendar');
+            }}
+            onOpenGoals={() => {
+              setCalendarSubView('goals');
               setTab('calendar');
             }}
             onAddCustomCategory={(newCategory) => {
@@ -1533,7 +1594,7 @@ export function App() {
         )}
       </main>
 
-        {/* Gaveta Lateral de Tarefas (Pendências de Hoje) */}
+        {/* Gaveta Lateral de Organização (Metas Diárias & Pendências de Hoje) */}
         {tasksDrawerOpen && (
           <div
             className="hero-drawer-backdrop"
@@ -1543,33 +1604,238 @@ export function App() {
             <aside
               className="hero-drawer"
               onClick={(e) => e.stopPropagation()}
-              aria-label="Pendências de hoje"
+              aria-label="Metas diárias e pendências de hoje"
             >
               <div className="hero-drawer-head">
-                <h3>Pendências de hoje</h3>
+                <h3>Organização de hoje</h3>
                 <button
                   type="button"
                   className="icon-btn"
                   onClick={() => setTasksDrawerOpen(false)}
-                  aria-label="Fechar pendências"
+                  aria-label="Fechar organização de hoje"
                 >
                   <X size={17} />
                 </button>
               </div>
 
               <div className="hero-drawer-body">
+                {/* 1. Card de Metas Diárias */}
+                <div className="side-card">
+                  <div className="side-card-head">
+                    <h2 className="side-card-title">
+                      <Target size={16} />
+                      <span>Metas diárias</span>
+                    </h2>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className="side-card-tag">
+                        {todayPriorities.length === 0
+                          ? 'Sem metas'
+                          : `${todayPriorities.filter((g) => g.done).length}/${todayPriorities.length} concluídas`}
+                      </span>
+                      <button
+                        type="button"
+                        className="mini-action"
+                        onClick={() => {
+                          setTasksDrawerOpen(false);
+                          setCalendarSubView('goals');
+                          setTab('calendar');
+                        }}
+                        title="Abrir painel completo de metas diárias"
+                      >
+                        <span>Gerenciar</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {todayPriorities.length > 0 && (
+                    <div className="goal-progress-track" aria-hidden="true" style={{ marginBottom: 2 }}>
+                      <div
+                        className="goal-progress-fill"
+                        style={{
+                          width: `${Math.round(
+                            (todayPriorities.filter((g) => g.done).length /
+                              todayPriorities.length) *
+                              100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  <form
+                    style={{ display: 'flex', gap: 6 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const text = drawerGoalDraft.trim();
+                      if (!text) return;
+                      if (drawerGoalRecurring) {
+                        handleAddRecurringGoal({
+                          id: uid('rgoal'),
+                          text,
+                          createdDate: todayKey,
+                        });
+                      } else {
+                        const stored =
+                          allPriorities.find((r) => r.date === todayKey)?.items ?? [];
+                        handleSavePriorities(todayKey, [
+                          ...stored,
+                          {
+                            id: uid('goal'),
+                            text,
+                            done: false,
+                            updatedAt: new Date().toISOString(),
+                          },
+                        ]);
+                      }
+                      setDrawerGoalDraft('');
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="input"
+                      value={drawerGoalDraft}
+                      onChange={(e) => setDrawerGoalDraft(e.target.value)}
+                      placeholder="Adicionar meta de hoje..."
+                      maxLength={90}
+                    />
+                    <button
+                      type="button"
+                      className={`mini-action ${drawerGoalRecurring ? 'is-recurring-on' : ''}`}
+                      style={{ height: 'auto', padding: '0 10px' }}
+                      onClick={() => setDrawerGoalRecurring((v) => !v)}
+                      title={
+                        drawerGoalRecurring
+                          ? 'Repetir todos os dias (ativo)'
+                          : 'Clique para repetir esta meta todos os dias'
+                      }
+                      aria-label="Repetir todos os dias"
+                    >
+                      <Repeat size={14} />
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-secondary"
+                      style={{ padding: '0 12px' }}
+                      disabled={!drawerGoalDraft.trim()}
+                      aria-label="Adicionar meta diária"
+                    >
+                      <Plus size={16} />
+                    </button>
+                  </form>
+
+                  {todayPriorities.length > 0 && (
+                    <div className="today-pending-list">
+                      {todayPriorities.map((goal) => {
+                        const tone = getCategoryTone(goal.category);
+                        return (
+                          <div
+                            key={goal.id}
+                            className={`today-pending-item ${goal.done ? 'is-done' : ''}`}
+                          >
+                            <div className="today-pending-left">
+                              <button
+                                type="button"
+                                className={`check-circle ${goal.done ? 'checked' : ''}`}
+                                style={{ marginTop: 2 }}
+                                onClick={() => {
+                                  const stored =
+                                    allPriorities.find((r) => r.date === todayKey)?.items ?? [];
+                                  handleSavePriorities(
+                                    todayKey,
+                                    toggleDailyGoalItem(todayKey, goal, stored)
+                                  );
+                                }}
+                                aria-label="Concluir meta diária"
+                              >
+                                {goal.done && <Check size={12} strokeWidth={3} />}
+                              </button>
+                              <div className="today-pending-info">
+                                <span className="today-pending-title">{goal.text}</span>
+                                {(goal.recurringGoalId || goal.category) && (
+                                  <div className="today-pending-meta">
+                                    {goal.recurringGoalId && (
+                                      <span className="goal-recurring-pill">
+                                        <Repeat size={9} />
+                                        Fixa
+                                      </span>
+                                    )}
+                                    {goal.category && (
+                                      <span
+                                        className="category-pill"
+                                        style={{
+                                          color: tone.accent,
+                                          background: tone.bg,
+                                          borderColor: tone.border,
+                                        }}
+                                      >
+                                        {goal.category}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {!goal.done && (
+                                <button
+                                  type="button"
+                                  className="mini-action accent"
+                                  onClick={() => {
+                                    setTasksDrawerOpen(false);
+                                    handleStartFocusFromGoal(goal);
+                                  }}
+                                  title="Carregar esta meta no cronômetro"
+                                >
+                                  <Play size={11} />
+                                  <span>Focar</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                style={{ padding: 4 }}
+                                onClick={() => {
+                                  if (goal.recurringGoalId) {
+                                    handleRemoveRecurringGoal(goal.recurringGoalId);
+                                  } else {
+                                    handleDeletePriorityItem(todayKey, goal.id);
+                                  }
+                                }}
+                                aria-label="Remover meta"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Card de Pendências com Horário (Agenda de Hoje) */}
                 <div className="side-card">
                   <div className="side-card-head">
                     <h2 className="side-card-title">
                       <ListChecks size={16} />
-                      <span>Agenda de hoje</span>
+                      <span>Pendências com horário</span>
                     </h2>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span className="side-card-tag">
-                        {pendingTodayCount === 0
+                        {todayEvents.filter((e) => !e.completed).length === 0
                           ? 'Tudo livre'
-                          : `${pendingTodayCount} ${
-                              pendingTodayCount === 1 ? 'pendente' : 'pendentes'
+                          : `${todayEvents.filter((e) => !e.completed).length} ${
+                              todayEvents.filter((e) => !e.completed).length === 1
+                                ? 'pendente'
+                                : 'pendentes'
                             }`}
                       </span>
                       <button
@@ -1587,9 +1853,9 @@ export function App() {
                     </div>
                   </div>
 
-                  {todayEvents.length === 0 && todayPriorities.length === 0 ? (
+                  {todayEvents.length === 0 ? (
                     <div className="today-empty">
-                      <span>Nenhuma pendência agendada para hoje.</span>
+                      <span>Nenhuma pendência com horário agendada para hoje.</span>
                       <div
                         style={{
                           display: 'flex',
@@ -1608,7 +1874,7 @@ export function App() {
                           }}
                         >
                           <Plus size={14} />
-                          <span>Adicionar pendência</span>
+                          <span>Agendar pendência</span>
                         </button>
                         <button
                           type="button"
@@ -1742,45 +2008,6 @@ export function App() {
                           </div>
                         );
                       })}
-
-                      {todayPriorities.length > 0 && (
-                        <>
-                          <p className="today-pending-section-label">Top 3 de hoje</p>
-                          {todayPriorities.map((prio) => (
-                            <div
-                              key={prio.id}
-                              className={`today-pending-item ${prio.done ? 'is-done' : ''}`}
-                            >
-                              <div className="today-pending-left">
-                                <button
-                                  type="button"
-                                  className={`check-circle ${prio.done ? 'checked' : ''}`}
-                                  onClick={() => {
-                                    const nextItems = todayPriorities.map((p) =>
-                                      p.id === prio.id ? { ...p, done: !p.done } : p
-                                    );
-                                    const record: DailyPrioritiesRecord = {
-                                      date: todayKey,
-                                      items: nextItems,
-                                    };
-                                    setAllPriorities((prev) => {
-                                      const exists = prev.some((r) => r.date === todayKey);
-                                      return exists
-                                        ? prev.map((r) => (r.date === todayKey ? record : r))
-                                        : [...prev, record];
-                                    });
-                                    void apexRepo.savePriorities(record);
-                                  }}
-                                  aria-label="Concluir prioridade"
-                                >
-                                  {prio.done && <Check size={12} strokeWidth={3} />}
-                                </button>
-                                <span className="today-pending-title">{prio.text}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </>
-                      )}
                     </div>
                   )}
                 </div>

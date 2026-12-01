@@ -119,6 +119,10 @@
   background: var(--accent);
 }
 
+.cal-dot.goal {
+  background: #6ee7b7;
+}
+
 .cal-dot.study {
   background: var(--muted);
 }
@@ -235,9 +239,95 @@
 }
 
 .priority-text {
-  flex: 1;
   font-size: 0.875rem;
   color: var(--text);
+  word-break: break-word;
+}
+
+.goal-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.goal-item-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.goal-recurring-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 0.68rem;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+  border: 1px solid var(--border-strong);
+}
+
+.goal-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.goal-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgb(255 255 255 / 8%);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.goal-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width 240ms ease;
+}
+
+.goal-creator-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: rgb(6 6 12 / 65%);
+  border: 1px solid var(--border);
+}
+
+.goal-creator-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.goal-creator-row .input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.goal-creator-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mini-action.is-recurring-on {
+  color: var(--accent-bright);
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .priority-form {

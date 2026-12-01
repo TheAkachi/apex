@@ -9,6 +9,7 @@ import {
   Flame,
   Pencil,
   Plus,
+  Target,
   Timer,
   Trash2,
   Zap,
@@ -16,6 +17,7 @@ import {
 import {
   DEFAULT_CATEGORIES,
   type CalendarEvent,
+  type DailyPriority,
   type StudySession,
 } from '../../types/models';
 import { getCategoryTone } from '../../utils/categoryStyle';
@@ -38,8 +40,10 @@ import './AnalyticsView.css';
 interface AnalyticsViewProps {
   sessions: StudySession[];
   events: CalendarEvent[];
+  todayGoals: DailyPriority[];
   customCategories: string[];
   onOpenPending: () => void;
+  onOpenGoals: () => void;
   onSaveSession: (session: StudySession, isEdit: boolean) => void;
   onDeleteSession: (id: string) => void;
   onAddCustomCategory: (category: string) => void;
@@ -65,8 +69,10 @@ const MONTH_LABELS_PT = [
 export function AnalyticsView({
   sessions,
   events,
+  todayGoals,
   customCategories,
   onOpenPending,
+  onOpenGoals,
   onSaveSession,
   onDeleteSession,
   onAddCustomCategory,
@@ -499,6 +505,38 @@ export function AnalyticsView({
             {stats.periodDeltaText
               ? `${stats.periodDeltaText} · Geral: ${formatMinutesHuman(stats.totalAllTime)}`
               : `Acumulado geral: ${formatMinutesHuman(stats.totalAllTime)}`}
+          </span>
+        </div>
+
+        <div
+          className="kpi-card"
+          style={{ cursor: 'pointer' }}
+          onClick={onOpenGoals}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onOpenGoals();
+            }
+          }}
+          title="Abrir metas diárias"
+        >
+          <span className="kpi-label" style={{ justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Target size={14} /> Metas de hoje
+            </span>
+            <ArrowUpRight size={14} />
+          </span>
+          <span className="kpi-value">
+            {todayGoals.filter((g) => g.done).length}/{todayGoals.length}
+          </span>
+          <span className="kpi-sub">
+            {todayGoals.length === 0
+              ? 'Clique para definir suas metas do dia'
+              : todayGoals.every((g) => g.done)
+                ? 'Todas as metas de hoje concluídas!'
+                : `Faltam ${todayGoals.filter((g) => !g.done).length} para fechar o dia`}
           </span>
         </div>
 

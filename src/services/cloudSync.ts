@@ -155,31 +155,41 @@ export function mergeCloudPayloads(
     `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`)
   );
 
-  // 3. Mesclar Prioridades (Top 3) por data e ID do item
+  // 3. Mesclar Metas Diárias (Prioridades) por data e ID do item (sem limite de 3 itens)
   const prioMap = new Map<string, DailyPrioritiesRecord>();
   for (const rec of remote.priorities ?? []) {
-    prioMap.set(rec.date, rec);
+    const filtered = (rec.items ?? []).filter((i) => !deletedSet.has(i.id));
+    if (filtered.length > 0) {
+      prioMap.set(rec.date, { date: rec.date, items: filtered });
+    }
   }
   for (const rec of local.priorities ?? []) {
+    const localFiltered = (rec.items ?? []).filter((i) => !deletedSet.has(i.id));
     const existing = prioMap.get(rec.date);
     if (!existing) {
-      prioMap.set(rec.date, rec);
+      if (localFiltered.length > 0) {
+        prioMap.set(rec.date, { date: rec.date, items: localFiltered });
+      }
     } else {
       const itemMap = new Map(existing.items.map((i) => [i.id, i]));
-      for (const item of rec.items) {
-        if (!deletedSet.has(item.id)) {
+      for (const item of localFiltered) {
+        const prev = itemMap.get(item.id);
+        if (!prev) {
           itemMap.set(item.id, item);
+        } else {
+          const localNewer = (item.updatedAt ?? '') >= (prev.updatedAt ?? '');
+          itemMap.set(item.id, localNewer ? item : prev);
         }
       }
       prioMap.set(rec.date, {
         date: rec.date,
-        items: Array.from(itemMap.values()).slice(0, 3),
+        items: Array.from(itemMap.values()),
       });
     }
   }
   const mergedPriorities = Array.from(prioMap.values());
 
-  // 4. Mesclar Categorias Personalizadas e Configurações
+  // 4. Mesclar Categorias Personalizadas, Metas Fixas e Configurações
   const customCats = Array.from(
     new Set([
       ...(remote.settings?.customCategories ?? []),
@@ -193,6 +203,16 @@ export function mergeCloudPayloads(
   for (const l of local.settings?.customAudioLinks ?? []) {
     if (!deletedSet.has(l.id)) customLinksMap.set(l.id, l);
   }
+  const recurringGoalsMap = new Map<
+    string,
+    NonNullable<typeof local.settings.recurringDailyGoals>[0]
+  >();
+  for (const g of remote.settings?.recurringDailyGoals ?? []) {
+    if (!deletedSet.has(g.id)) recurringGoalsMap.set(g.id, g);
+  }
+  for (const g of local.settings?.recurringDailyGoals ?? []) {
+    if (!deletedSet.has(g.id)) recurringGoalsMap.set(g.id, g);
+  }
 
   const baseSettings = preferRemoteSettings
     ? { ...DEFAULT_SETTINGS, ...local.settings, ...remote.settings }
@@ -202,11 +222,13 @@ export function mergeCloudPayloads(
     ...baseSettings,
     customCategories: customCats,
     customAudioLinks: Array.from(customLinksMap.values()),
+    recurringDailyGoals: Array.from(recurringGoalsMap.values()),
   };
 
   const changedLocally =
     mergedSessions.length !== local.sessions.length ||
     mergedEvents.length !== local.events.length ||
+    mergedPriorities.length !== local.priorities.length ||
     preferRemoteSettings;
 
   return {

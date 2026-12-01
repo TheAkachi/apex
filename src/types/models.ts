@@ -85,10 +85,23 @@ export interface CalendarEvent {
   notifiedAt?: string;
 }
 
+export interface RecurringDailyGoal {
+  id: string;
+  text: string;
+  category?: string;
+  /** Data local YYYY-MM-DD a partir da qual a meta fixa passa a valer */
+  createdDate: string;
+}
+
 export interface DailyPriority {
   id: string;
   text: string;
   done: boolean;
+  category?: string;
+  /** Se vinculada a uma meta diária fixa ("Todos os dias"), guarda o ID da regra */
+  recurringGoalId?: string;
+  /** Timestamp ISO da última alteração para sincronização na nuvem */
+  updatedAt?: string;
 }
 
 export interface DailyPrioritiesRecord {
@@ -108,6 +121,7 @@ export interface ApexSettings {
   rainLayerVolume?: number;
   demoModeActive: boolean;
   customCategories: string[];
+  recurringDailyGoals?: RecurringDailyGoal[];
   accentPalette?: AccentPaletteId;
   neonEnabled?: boolean;
   wallpaper?: WallpaperId;
@@ -137,6 +151,7 @@ export const DEFAULT_SETTINGS: ApexSettings = {
   rainLayerVolume: 0.25,
   demoModeActive: false,
   customCategories: [],
+  recurringDailyGoals: [],
   accentPalette: 'white',
   neonEnabled: true,
   wallpaper: 'none',
